@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm --version)",
+      "Bash(grep -n \"verb.*cancelOnly\" /c/Users/maaus/Downloads/1AE/cards/*.js)"
+    ]
+  }
+}
