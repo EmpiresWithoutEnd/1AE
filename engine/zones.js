@@ -1,42 +1,89 @@
 // ============================================================
-// ZONE NAME HELPERS
+// ZONE NAME HELPERS — v2
 // ============================================================
-// All zone name construction and parsing lives here so callers
-// never hand-craft zone strings.
+// All zone name construction lives here. No caller hand-crafts zone strings.
+//
+// Zone name conventions:
+//   Border:<side>:planets:<n>   — nth planet card at a border
+//   Border:<side>:ships         — all ships/drones deployed at a border
+//   Border:<side>:flagship      — leader card attached to flagship at a border
+//   HomeRegion:planets:<n>      — nth planet in the Home Region
+//   HomeRegion:reserves         — built ships waiting to be deployed
+//   DesignBay:ship:<n>          — nth ship design slot
+//   DesignBay:drone:<n>         — nth drone design slot
+//   Design:<id>:weapon          — weapon attached to a design
+//   Design:<id>:module          — module attached to a design
+//   Design:<id>:core            — core attached to a design
+//   Deck:planets                — personal planet draw pile
+//   Deck:weapons                — weapons sub-deck (from Tech Deck)
+//   Deck:modules                — modules sub-deck
+//   Deck:cores                  — cores sub-deck
+//   Deck:leaders                — leaders sub-deck
+//   Deck:politics               — politics sub-deck
+//   Menace:deck                 — Menace draw pile (visible)
+//   Menace:ships                — active Menace ships at Core
+//   Menace:planet               — currently revealed Menace planet
+//   Destroyed                   — removed from play
 
-export const GRID_STEP = 160; // px between system card centers
+// ── Border zones ─────────────────────────────────────────────
+export const borderPlanetZone  = (border, n) => `Border:${border}:planets:${n}`;
+export const borderShipsZone   = (border)    => `Border:${border}:ships`;
+export const borderFlagshipZone = (border)   => `Border:${border}:flagship`;
 
-export const empireGridZone   = (x, y)   => `EmpireGrid:${x},${y}`;
-export const systemSlotZone   = (id, n)  => `SystemSlot:${id}:${n}`;
-export const featureSlotZone  = (id, n)  => `FeatureSlot:${id}:${n}`;
-export const conditionSlotZone  = (id, n) => `ConditionSlot:${id}:${n}`;
-export const captureTokenZone   = (id)    => `CaptureTokens:${id}`;
-export const shipSlotZone       = (id, n) => `ShipSlot:${id}:${n}`;
-export const shipCoreSlotZone   = (id, n) => `ShipCoreSlot:${id}:${n}`;
+// ── Home Region ──────────────────────────────────────────────
+export const homeRegionPlanetZone = (n) => `HomeRegion:planets:${n}`;
+export const RESERVES_ZONE = "HomeRegion:reserves";
 
-export const parseEmpireGridZone = (z) => {
-  const m = z.match(/^EmpireGrid:(-?\d+),(-?\d+)$/);
-  return m ? { x: parseInt(m[1], 10), y: parseInt(m[2], 10) } : null;
+// ── Design Bay ───────────────────────────────────────────────
+export const shipDesignSlotZone  = (n)        => `DesignBay:ship:${n}`;
+export const droneDesignSlotZone = (n)        => `DesignBay:drone:${n}`;
+export const designWeaponZone    = (designId) => `Design:${designId}:weapon`;
+export const designModuleZone    = (designId) => `Design:${designId}:module`;
+export const designCoreZone      = (designId) => `Design:${designId}:core`;
+
+// ── Personal decks ───────────────────────────────────────────
+export const DECK = {
+  PLANETS:  "Deck:planets",
+  WEAPONS:  "Deck:weapons",
+  MODULES:  "Deck:modules",
+  CORES:    "Deck:cores",
+  LEADERS:  "Deck:leaders",
+  POLITICS: "Deck:politics",
 };
 
-// Generic slot zone parser — returns slot index or null.
-// RegExp instances are cached by (prefix, id) key to avoid re-allocating on every call.
-const _slotRegexCache = new Map();
-const parseSlotZone = (prefix, z, id) => {
-  const key = `${prefix}:${id}`;
-  if (!_slotRegexCache.has(key)) _slotRegexCache.set(key, new RegExp(`^${prefix}:${id}:(\\d+)$`));
-  const m = z.match(_slotRegexCache.get(key));
-  return m ? parseInt(m[1], 10) : null;
-};
+export const discardZone = (deckZone) => `${deckZone}:discard`;
 
-export const parseSystemSlotZone    = (z, id) => parseSlotZone("SystemSlot",    z, id);
-export const parseFeatureSlotZone   = (z, id) => parseSlotZone("FeatureSlot",   z, id);
-export const parseConditionSlotZone = (z, id) => parseSlotZone("ConditionSlot", z, id);
+// ── Menace ───────────────────────────────────────────────────
+export const MENACE_DECK_ZONE   = "Menace:deck";
+export const MENACE_SHIPS_ZONE  = "Menace:ships";
+export const MENACE_PLANET_ZONE = "Menace:planet";
 
-// Returns the index of the first empty condition slot for a system.
-// Pass zm.getZone so this helper doesn't need a zm reference directly.
-export const findNextConditionSlot = (getZone, systemId) => {
-  let n = 0;
-  while (getZone(conditionSlotZone(systemId, n)).length > 0) n++;
-  return n;
+// ── Misc ─────────────────────────────────────────────────────
+export const DESTROYED_ZONE = "Destroyed";
+export const HAND_ZONE      = "Hand";   // transient — cards in transit between zones
+
+// ── Zone pattern matching (for LifecycleManager) ─────────────
+// Zones where standing listeners should be active
+export const IN_PLAY_ZONE_PATTERNS = [
+  /^Border:/,
+  /^HomeRegion:/,
+  /^DesignBay:/,
+  /^Design:/,
+  /^Menace:/,
+];
+
+export const isInPlayZone = (zoneName) =>
+  zoneName != null && IN_PLAY_ZONE_PATTERNS.some(p => p.test(zoneName));
+
+// ── Helpers ──────────────────────────────────────────────────
+// Returns all planet zones for a given border (0-indexed up to maxPlanets)
+export const getBorderPlanetZones = (border, maxPlanets = 10) =>
+  Array.from({ length: maxPlanets }, (_, i) => borderPlanetZone(border, i));
+
+// Find the next empty planet slot at a border
+export const findNextPlanetSlot = (getZone, border, maxPlanets = 10) => {
+  for (let i = 0; i < maxPlanets; i++) {
+    if ((getZone(borderPlanetZone(border, i)) ?? []).length === 0) return i;
+  }
+  return maxPlanets; // full
 };
