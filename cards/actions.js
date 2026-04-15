@@ -31,6 +31,36 @@ export const actions = {
     topTags: ["Homeworld"], bottomAbilities: ["+1 Resilience Card"],
   },
 
+  // --- Fleet sub-action cards (spawned on demand, never in a deck) ---
+  subDesign: {
+    id: "subDesign", name: "Design",
+    keywords: ["FleetSubAction", "Design"],
+    rarity: "Unlimited",
+    description: "Modify a ship's weapon modules and core augments.",
+    topTags: ["Design"], actionColor: "#ef5350",
+  },
+  subShipyard: {
+    id: "subShipyard", name: "Shipyard",
+    keywords: ["FleetSubAction", "Shipyard"],
+    rarity: "Unlimited",
+    description: "Manage your ship construction queue.",
+    topTags: ["Shipyard"], actionColor: "#f6c90e",
+  },
+  subRally: {
+    id: "subRally", name: "Rally",
+    keywords: ["FleetSubAction", "Rally"],
+    rarity: "Unlimited",
+    description: "Move ships between systems. (Coming soon)",
+    topTags: ["Rally"], actionColor: "#4a5568",
+  },
+  subOrders: {
+    id: "subOrders", name: "Orders",
+    keywords: ["FleetSubAction", "Orders"],
+    rarity: "Unlimited",
+    description: "Issue combat orders to your fleet. (Coming soon)",
+    topTags: ["Orders"], actionColor: "#4a5568",
+  },
+
   // --- Player action cards (live in ActionHand:p0) ---
   resilienceCard: {
     id: "resilienceCard", name: "Homeworld",

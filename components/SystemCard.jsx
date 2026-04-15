@@ -1,4 +1,5 @@
 import { CARD_DEFS } from "../cards/index.js";
+import { MONO, KEYWORD_COLORS, BORDER, RED, TEXT_MAIN, TEXT_DIM } from "../engine/constants.js";
 import { ConditionIcon } from "./ConditionIcon.jsx";
 
 export function SystemCard({
@@ -9,11 +10,11 @@ export function SystemCard({
   const def = CARD_DEFS[card.defId];
   if (!def) return null;
   const isHomeworld   = def.keywords.includes("Homeworld");
-  const accentColor   = isHomeworld ? "#f6c90e" : "#4fc3f7";
-  const activeColor   = "#66bb6a";
-  const buildColor    = "#ff9800";
-  const maintColor    = "#29b6f6";
-  const frontierColor = "#ef5350";
+  const accentColor   = isHomeworld ? KEYWORD_COLORS.Economic : KEYWORD_COLORS.HardnessPiercing;
+  const activeColor   = KEYWORD_COLORS.Activate;
+  const buildColor    = KEYWORD_COLORS.Build;
+  const maintColor    = KEYWORD_COLORS.Maintenance;
+  const frontierColor = KEYWORD_COLORS.Military;
   const borderColor   = isFrontier ? frontierColor
     : activateMode    ? activeColor
     : buildMode       ? buildColor
@@ -43,10 +44,10 @@ export function SystemCard({
 
       {/* Header */}
       <div style={{ padding: "7px 10px 4px", flexShrink: 0 }}>
-        <div style={{ fontSize: 11, fontWeight: 800, fontFamily: "'Courier New', monospace", color: "#d4dce8", letterSpacing: "0.05em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <div style={{ fontSize: 11, fontWeight: 800, fontFamily: MONO, color: TEXT_MAIN, letterSpacing: "0.05em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {def.name}
         </div>
-        <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.12em", color: borderColor, marginTop: 1, fontFamily: "'Courier New', monospace", transition: "color 0.2s" }}>
+        <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.12em", color: borderColor, marginTop: 1, fontFamily: MONO, transition: "color 0.2s" }}>
           {isFrontier      ? "Frontier — Colony Lost"
            : activateMode  ? "Click to Activate"
            : buildMode     ? "Click to Build"
@@ -56,13 +57,13 @@ export function SystemCard({
       </div>
 
       {/* Divider */}
-      <div style={{ height: 1, background: "#1e2a3a", flexShrink: 0 }} />
+      <div style={{ height: 1, background: BORDER, flexShrink: 0 }} />
 
       {/* Body */}
       <div style={{ flex: 1, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
         {/* Capacity pips */}
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: "#4a5568", fontFamily: "'Courier New', monospace", whiteSpace: "nowrap" }}>Cap</div>
+          <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: TEXT_DIM, fontFamily: MONO, whiteSpace: "nowrap" }}>Cap</div>
           <div style={{ flex: 1, display: "flex", gap: 3, flexWrap: "wrap" }}>
             {Array.from({ length: def.carryingCapacity }).map((_, i) => (
               <div key={i} style={{ width: 10, height: 10, borderRadius: 2, border: `1px solid ${i < structureCount ? accentColor + "88" : "#1e2a3a"}`, background: i < structureCount ? accentColor + "33" : "#131926" }} />
@@ -73,7 +74,7 @@ export function SystemCard({
         {/* Feature pips */}
         {def.featureCapacity > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: "#4a5568", fontFamily: "'Courier New', monospace", whiteSpace: "nowrap" }}>Feat</div>
+            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: TEXT_DIM, fontFamily: MONO, whiteSpace: "nowrap" }}>Feat</div>
             <div style={{ flex: 1, display: "flex", gap: 3, flexWrap: "wrap" }}>
               {Array.from({ length: def.featureCapacity }).map((_, i) => (
                 <div key={i} style={{ width: 10, height: 10, borderRadius: "50%", border: `1px solid ${i < featureCount ? "#26c6da88" : "#1e2a3a"}`, background: i < featureCount ? "#26c6da33" : "#131926" }} />
@@ -85,11 +86,11 @@ export function SystemCard({
         {/* Damage counter */}
         {damageCount > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: "#ef5350", fontFamily: "'Courier New', monospace", whiteSpace: "nowrap" }}>Dmg</div>
+            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: RED, fontFamily: MONO, whiteSpace: "nowrap" }}>Dmg</div>
             <div style={{ flex: 1, display: "flex", gap: 3, flexWrap: "wrap", alignItems: "center" }}>
-              <span style={{ fontSize: 11, fontWeight: 800, color: "#ef5350", fontFamily: "'Courier New', monospace" }}>{damageCount}</span>
+              <span style={{ fontSize: 11, fontWeight: 800, color: RED, fontFamily: MONO }}>{damageCount}</span>
               {damageCount > structureCount && (
-                <span style={{ fontSize: 8, color: "#ef535099", fontFamily: "'Courier New', monospace" }}>&gt;{structureCount}</span>
+                <span style={{ fontSize: 8, color: `${RED}99`, fontFamily: MONO }}>&gt;{structureCount}</span>
               )}
             </div>
           </div>
@@ -98,11 +99,11 @@ export function SystemCard({
         {/* Capture token counter */}
         {captureCount > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: "#2196f3", fontFamily: "'Courier New', monospace", whiteSpace: "nowrap" }}>Capt</div>
+            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: "#2196f3", fontFamily: MONO, whiteSpace: "nowrap" }}>Capt</div>
             <div style={{ flex: 1, display: "flex", gap: 3, flexWrap: "wrap", alignItems: "center" }}>
-              <span style={{ fontSize: 11, fontWeight: 800, color: "#2196f3", fontFamily: "'Courier New', monospace" }}>{captureCount}</span>
+              <span style={{ fontSize: 11, fontWeight: 800, color: "#2196f3", fontFamily: MONO }}>{captureCount}</span>
               {captureCount > structureCount && (
-                <span style={{ fontSize: 8, color: "#2196f399", fontFamily: "'Courier New', monospace" }}>&gt;{structureCount}</span>
+                <span style={{ fontSize: 8, color: "#2196f399", fontFamily: MONO }}>&gt;{structureCount}</span>
               )}
             </div>
           </div>
@@ -111,7 +112,7 @@ export function SystemCard({
         {/* Condition icons (excluding damage counters, which have their own row) */}
         {conditionCards && conditionCards.filter(c => c.defId !== "condDamage").length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: "#ef5350", fontFamily: "'Courier New', monospace", whiteSpace: "nowrap" }}>Cond</div>
+            <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: "0.1em", color: RED, fontFamily: MONO, whiteSpace: "nowrap" }}>Cond</div>
             <div style={{ flex: 1, display: "flex", gap: 3, flexWrap: "wrap" }}>
               {conditionCards.filter(c => c.defId !== "condDamage").map(c => (
                 <ConditionIcon key={c.instanceId} type={CARD_DEFS[c.defId]?.conditionIcon} size={12} />

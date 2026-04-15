@@ -11,6 +11,8 @@ export const systemSlotZone   = (id, n)  => `SystemSlot:${id}:${n}`;
 export const featureSlotZone  = (id, n)  => `FeatureSlot:${id}:${n}`;
 export const conditionSlotZone  = (id, n) => `ConditionSlot:${id}:${n}`;
 export const captureTokenZone   = (id)    => `CaptureTokens:${id}`;
+export const shipSlotZone       = (id, n) => `ShipSlot:${id}:${n}`;
+export const shipCoreSlotZone   = (id, n) => `ShipCoreSlot:${id}:${n}`;
 
 export const parseEmpireGridZone = (z) => {
   const m = z.match(/^EmpireGrid:(-?\d+),(-?\d+)$/);

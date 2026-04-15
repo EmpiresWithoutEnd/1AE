@@ -2,7 +2,13 @@
   "permissions": {
     "allow": [
       "Bash(npm --version)",
-      "Bash(grep -n \"verb.*cancelOnly\" /c/Users/maaus/Downloads/1AE/cards/*.js)"
+      "Bash(grep -n \"verb.*cancelOnly\" /c/Users/maaus/Downloads/1AE/cards/*.js)",
+      "Bash(npx vite:*)",
+      "Bash(powershell -Command \"\\(Get-Content CardView.jsx\\) -replace \\\\\"fontFamily: '\\\\\\\\\\\\\\\\x27Courier New\\\\\\\\\\\\\\\\x27, monospace'\\\\\", 'fontFamily: MONO' | Set-Content CardView.jsx\")",
+      "Bash(ls -1 /c/Users/maaus/Downloads/1AE/components/*.jsx)",
+      "Bash(wc -l /c/Users/maaus/Downloads/1AE/engine/*.js)",
+      "Bash(wc -l /c/Users/maaus/Downloads/1AE/cards/*.js)",
+      "Bash(xargs wc:*)"
     ]
   }
 }

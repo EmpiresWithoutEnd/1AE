@@ -31,10 +31,31 @@ export const KEYWORD_COLORS = {
 // Shared monospace font stack used throughout the UI
 export const MONO = "'Courier New', monospace";
 
+// Core UI palette — use these instead of repeating hex literals
+export const GOLD       = "#f6c90e"; // primary accent / build / economic
+export const BLUE       = "#4fc3f7"; // secondary accent / tech / info
+export const RED        = "#ef5350"; // danger / military / combat
+export const BG_DARK    = "#0a0e17"; // root background
+export const BG_PANEL   = "#0c1019"; // panel / header background
+export const BG_CARD    = "#131926"; // card face background
+export const BORDER     = "#1e2a3a"; // standard border / divider
+export const TEXT_DIM   = "#4a5568"; // muted / label text
+export const TEXT_BODY  = "#7d8a9a"; // secondary body text
+export const TEXT_MAIN  = "#d4dce8"; // primary readable text
+
 // TechDeck seeding: allowlist + blocklist.
 // Any card that matches the allowlist AND does not match the blocklist is eligible.
 export const TECH_DECK_TYPES = new Set(["Module", "Core", "Ship", "Leader", "Politics", "Victory"]);
 export const TECH_DECK_BLOCK  = new Set(["Action", "Feature", "System", "Condition", "Token", "SystemSubAction"]);
+
+// Standard playing card dimensions in pixels
+export const CARD_DIMENSIONS = { WIDTH: 215, HEIGHT: 301 };
+
+// Slot type identifiers — used for drag-and-drop type checking
+export const SLOT_TYPES = { MODULE: "module", CORE: "core" };
+
+// Drag source type identifiers — where a drag originated
+export const DRAG_SOURCE_TYPES = { SLOT: "slot", HAND: "hand" };
 
 // Top-level game phases
 export const GAME_PHASE = { SPLASH: 0, DRAFT: 1, PLAY: 2 };
@@ -46,3 +67,6 @@ export const ROUND_PHASE = {
   COMBAT:         "combat",
   ROUND_END:      "round_end",
 };
+
+// Roman numeral labels for ship MK levels (MKI through MKX)
+export const MK_ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X"];

@@ -1,6 +1,8 @@
 import { useRef, useContext } from "react";
 import { CardViewerContext } from "./CardViewerContext.js";
 import { CARD_DEFS } from "../cards/index.js";
+import { MONO, CARD_DIMENSIONS, BG_CARD, TEXT_BODY } from "../engine/constants.js";
+import { setDragImageToCursor } from "../engine/utils.js";
 
 export function ActionCardView({ card, isDragging, onDragStart }) {
   const def = CARD_DEFS[card.defId];
@@ -15,6 +17,7 @@ export function ActionCardView({ card, isDragging, onDragStart }) {
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", card.instanceId);
         e.dataTransfer.effectAllowed = "move";
+        setDragImageToCursor(e);
         onDragStart?.(card.instanceId);
       }}
       onMouseDown={() => { pressStart.current = Date.now(); }}
@@ -25,12 +28,12 @@ export function ActionCardView({ card, isDragging, onDragStart }) {
         pressStart.current = null;
       }}
       style={{
-        width: 215, height: 301, background: "#131926",
+        width: CARD_DIMENSIONS.WIDTH, height: CARD_DIMENSIONS.HEIGHT, background: BG_CARD,
         border: `2px solid ${color}`, borderRadius: 8,
         padding: 0, cursor: "grab",
         display: "flex", flexDirection: "column",
         position: "relative", overflow: "hidden",
-        opacity: isDragging ? 0.3 : 1,
+        opacity: isDragging ? 0.7 : 1,
         transition: "opacity 0.15s, box-shadow 0.15s",
         boxShadow: `0 2px 12px ${color}22`,
         userSelect: "none", flexShrink: 0,
@@ -41,7 +44,7 @@ export function ActionCardView({ card, isDragging, onDragStart }) {
 
       {/* Name */}
       <div style={{
-        fontFamily: "'Courier New', monospace", fontWeight: 800,
+        fontFamily: MONO, fontWeight: 800,
         fontSize: def.name.length > 10 ? 13 : def.name.length > 7 ? 15 : 18,
         color, letterSpacing: "0.08em", textTransform: "uppercase",
         textAlign: "center", padding: "7px 10px 4px",
@@ -53,7 +56,7 @@ export function ActionCardView({ card, isDragging, onDragStart }) {
       {/* Keywords */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 2, justifyContent: "center", padding: "0 6px 4px", flexShrink: 0 }}>
         {(def.keywords || []).filter(k => k !== "Action").map(k => (
-          <span key={k} style={{ fontSize: 7, fontFamily: "'Courier New', monospace", textTransform: "uppercase", letterSpacing: "0.05em", color: `${color}99`, lineHeight: 1.2 }}>{k}</span>
+          <span key={k} style={{ fontSize: 7, fontFamily: MONO, textTransform: "uppercase", letterSpacing: "0.05em", color: `${color}99`, lineHeight: 1.2 }}>{k}</span>
         )).reduce((acc, el, i) => i === 0 ? [el] : [...acc,
           <span key={`dot-${i}`} style={{ fontSize: 7, color: `${color}44` }}> · </span>, el
         ], [])}
@@ -62,9 +65,9 @@ export function ActionCardView({ card, isDragging, onDragStart }) {
       {/* Art */}
       <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
         {def.art
-          ? <img src={def.art} alt={def.name}
+          ? <img src={def.art} alt={def.name} draggable={false}
               onError={(e) => { e.target.style.display = "none"; e.target.nextSibling.style.display = "flex"; }}
-              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", pointerEvents: "none" }} />
           : null
         }
         <div style={{ width: "100%", height: "100%", display: def.art ? "none" : "flex", alignItems: "center", justifyContent: "center" }}>
@@ -76,7 +79,7 @@ export function ActionCardView({ card, isDragging, onDragStart }) {
       </div>
 
       {/* Description */}
-      <div style={{ fontSize: 10, color: "#7d8a9a", textAlign: "center", fontFamily: "'Courier New', monospace", lineHeight: 1.4, padding: "5px 10px 8px", flexShrink: 0, borderTop: `1px solid ${color}22` }}>
+      <div style={{ fontSize: 10, color: TEXT_BODY, textAlign: "center", fontFamily: MONO, lineHeight: 1.4, padding: "5px 10px 8px", flexShrink: 0, borderTop: `1px solid ${color}22` }}>
         {def.description}
       </div>
 

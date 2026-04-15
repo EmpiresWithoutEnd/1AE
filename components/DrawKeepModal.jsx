@@ -1,5 +1,6 @@
 import { CardViewerContext } from "./CardViewerContext.js";
 import { CardView } from "./CardView.jsx";
+import { MONO } from "../engine/constants.js";
 
 // ============================================================
 // DRAW-KEEP MODAL
@@ -83,7 +84,7 @@ export function DrawKeepModal({
             disabled={!selectedId}
             style={{
               padding: "10px 36px", border: "none", borderRadius: 4,
-              fontFamily: "'Courier New', monospace", fontSize: 12, fontWeight: 700,
+              fontFamily: MONO, fontSize: 12, fontWeight: 700,
               letterSpacing: "0.15em", textTransform: "uppercase",
               cursor: selectedId ? "pointer" : "default",
               background: selectedId ? "#4fc3f7" : "#1e2a3a",

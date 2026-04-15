@@ -63,6 +63,9 @@ export function createLifecycleManager(eb, zm) {
             });
 
           } else if (effect.verb === "cancelAndSelfDestroy") {
+            // Zone guard: only fire during this system's own activation.
+            const currentCard = zm.getCard(card.instanceId);
+            if (!currentCard || !currentCard.zone.startsWith("ActionHand:")) return;
             // Only the first condition to fire on this event wins.
             if (evt.cancelled) return;
             // Cancel the triggering event, stamp the condition card ID, destroy self.
@@ -76,6 +79,9 @@ export function createLifecycleManager(eb, zm) {
             });
 
           } else if (effect.verb === "cancelAndReturn") {
+            // Zone guard: only fire during this system's own activation.
+            const currentCard = zm.getCard(card.instanceId);
+            if (!currentCard || !currentCard.zone.startsWith("ActionHand:")) return;
             // Only the first condition to fire on this event wins.
             if (evt.cancelled) return;
             evt.cancelled = true;
@@ -124,6 +130,9 @@ export function createLifecycleManager(eb, zm) {
             });
 
           } else if (effect.verb === "cancelAndDestroy") {
+            // Zone guard: only fire during this system's own activation.
+            const currentCard = zm.getCard(card.instanceId);
+            if (!currentCard || !currentCard.zone.startsWith("ActionHand:")) return;
             // Disaster: cancel the triggering structure AND destroy it (→ TechDeck).
             if (evt.cancelled) return;
             evt.cancelled = true;

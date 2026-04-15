@@ -1,7 +1,9 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 
 // Engine
-import { TIMING, RARITY_COPIES, GAME_PHASE, ROUND_PHASE, TECH_DECK_TYPES, TECH_DECK_BLOCK } from "./engine/constants.js";
+import { TIMING, RARITY_COPIES, RARITY_COLORS, GAME_PHASE, ROUND_PHASE, MONO, GOLD, KEYWORD_COLORS, MK_ROMAN, TECH_DECK_TYPES, TECH_DECK_BLOCK } from "./engine/constants.js";
+import { resolveCardEffects } from "./engine/cardEffectResolver.js";
+import { shuffleInPlace, drawAndReshuffle, setDragImageToCursor } from "./engine/utils.js";
 import { createZoneManager } from "./engine/ZoneManager.js";
 import { createEventBus }    from "./engine/EventBus.js";
 import { createLifecycleManager } from "./engine/LifecycleManager.js";
@@ -9,6 +11,7 @@ import {
   GRID_STEP,
   empireGridZone, parseEmpireGridZone,
   systemSlotZone, featureSlotZone, conditionSlotZone, captureTokenZone,
+  shipSlotZone, shipCoreSlotZone,
   parseSystemSlotZone, parseFeatureSlotZone, parseConditionSlotZone,
   findNextConditionSlot,
 } from "./engine/zones.js";
@@ -16,7 +19,7 @@ import {
 // Cards
 import {
   CARD_DEFS, CARD_EFFECTS, DRAFT_SECTIONS,
-  createCardInstance, resetUid,
+  createCardInstance, resetUid, cardSlotType,
 } from "./cards/index.js";
 
 // Components
@@ -27,27 +30,17 @@ import { DrawKeepModal }      from "./components/DrawKeepModal.jsx";
 import { CollectionPanel }    from "./components/CollectionPanel.jsx";
 import { SystemCard }         from "./components/SystemCard.jsx";
 import { BuildPanel }         from "./components/BuildPanel.jsx";
+import { ShipBuildPanel }     from "./components/ShipBuildPanel.jsx";
 import { DeckWidget }         from "./components/DeckWidget.jsx";
 import { CardDetailOverlay }  from "./components/CardDetailOverlay.jsx";
+import { FleetPanel }         from "./components/FleetPanel.jsx";
+import { BuildQueuePanel }    from "./components/BuildQueuePanel.jsx";
 import { Sidebar }            from "./components/Sidebar.jsx";
-
-// ============================================================
-// resolveCardEffects — pure dispatcher, no React state
-// ============================================================
-// Triggers: "Play" (action cards), "SubActionChosen" (sub-actions).
-// Structures use CARD_EFFECTS directly in fireStructure.
-// Conditions are handled by LifecycleManager standing listeners.
-function resolveCardEffects(defId, trigger, ctx) {
-  const effects = CARD_EFFECTS[defId] || [];
-  const { zm, eb, cardId, systemInstanceId } = ctx;
-  for (const effect of effects.filter(e => e.trigger === trigger)) {
-    if (effect.verb === "emit") {
-      eb.emit({ keywords: effect.emitKeywords, description: effect.description ?? `${CARD_DEFS[defId].name} activates` });
-    } else {
-      ctx.handlers?.[effect.verb]?.(effect, cardId, systemInstanceId);
-    }
-  }
-}
+import { AnimationLayer, useAnimations } from "./components/Animations.jsx";
+import { SplashScreen }           from "./components/SplashScreen.jsx";
+import { DraftPhase }             from "./components/DraftPhase.jsx";
+import { SystemDetailsPanel }     from "./components/SystemDetailsPanel.jsx";
+import { DesignUnlockedOverlay }  from "./components/DesignUnlockedOverlay.jsx";
 
 // ============================================================
 // MAIN APP
@@ -70,8 +63,14 @@ export default function StarEmpire() {
   // Play phase
   const [draggingId, setDraggingId] = useState(null);
   const [dropHover, setDropHover] = useState(false);
-  const [depletionAnim, setDepletionAnim] = useState(null); // null | { from, to, phase: "fly"|"impact" }
-  const cardRefs = useRef(new Map()); // instanceId → DOM element, for animation positioning
+  const {
+    depletionAnim, conditionTriggerAnim, systemZoomAnim, autoplayAnim,
+    triggerDepletion, triggerSystemZoom, triggerAutoplay,
+  } = useAnimations();
+  const [pendingActivationId, setPendingActivationId] = useState(null);   // deferred Activate emit after re-render
+  const cardRefs       = useRef(new Map()); // instanceId → DOM element, for animation positioning
+  const systemCardRefs = useRef(new Map()); // systemInstanceId → DOM element, for condition-trigger animation
+  const playAreaRef    = useRef(null);      // play area DOM element, for autoplay animation destination
 
   // Round loop
   const [roundPhase, setRoundPhase] = useState(ROUND_PHASE.ACTION_SELECT);
@@ -81,11 +80,35 @@ export default function StarEmpire() {
   const [drawKeepModal, setDrawKeepModal] = useState(null);
   // System action modal: null | { offered, selectedId, actionCardId }
   const [systemModal, setSystemModal] = useState(null);
+  // Fleet sub-action modal: null | { offered, selectedId, actionCardId }
+  const [fleetSubModal, setFleetSubModal] = useState(null);
+  // Ship picker modal: null | { ships, selectedId }
+  const [shipPickModal, setShipPickModal] = useState(null);
+  // Ship design build screen: null | shipInstanceId
+  const [designShipId, setDesignShipId] = useState(null);
+  const designShipIdRef = useRef(null);
 
   // Collection panels
   const [collectionOpen, setCollectionOpen] = useState(false);
   const [coreOpen, setCoreOpen] = useState(false);
   const [structureOpen, setStructureOpen] = useState(false);
+  const [fleetOpen, setFleetOpen] = useState(false);
+  const [reservesOpen, setReservesOpen] = useState(false);
+  // null = closed, "view" = read-only (DeckWidget click), "edit" = full editing (Fleet → Shipyard)
+  const [buildQueueMode, setBuildQueueMode] = useState(null);
+
+  // Ordered list of ship defIds in the build queue
+  const [buildQueue, setBuildQueue] = useState([]);
+  // Build points accumulated toward the front-of-queue ship
+  const [buildProgress, setBuildProgress] = useState(0);
+  // Set of all ship defIds that have been unlocked (via start or Tech Action)
+  const [unlockedDesigns, setUnlockedDesigns] = useState(new Set());
+  // null | defId — shows the "Design Unlocked" overlay after a Tech Action ship pick
+  const [unlockedCardModal, setUnlockedCardModal] = useState(null);
+
+  // Refs so applyBuildPoints always reads current values without stale closures
+  const buildQueueRef    = useRef([]);
+  const buildProgressRef = useRef(0);
 
   // Selected system for structure panel (instanceId | null)
   const [selectedSystem, setSelectedSystem] = useState(null);
@@ -102,6 +125,14 @@ export default function StarEmpire() {
   const lmRef  = useRef(null);
   const handScrollRef = useRef(null);
 
+  // Tracks current MK level per base ship: { corvette: 1, destroyer: 2, ... }
+  // Mutated in place — never stale, no sync needed.
+  const shipMkLevelsRef = useRef({});
+
+  // Keep refs in sync with state
+  useEffect(() => { buildQueueRef.current    = buildQueue;    }, [buildQueue]);
+  useEffect(() => { buildProgressRef.current = buildProgress; }, [buildProgress]);
+
   // Track scroll position for arrow dimming
   const [handScrollPos, setHandScrollPos] = useState({ atStart: true, atEnd: true });
 
@@ -114,6 +145,70 @@ export default function StarEmpire() {
   const handStructures = allHand.filter(c => CARD_DEFS[c.defId]?.keywords.includes("Structure"));
 
   useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [eventLog]);
+
+  // ── Deferred Activate emit (runs after cards are rendered in ActionHand) ──
+  // Emitting here (post-render) means condition card DOM rects are real,
+  // so the fly animation can go from the card's actual hand position to the play area.
+  //
+  // Sequence for auto-firing conditions (Riot, Insurrection):
+  //   t=0       eb.emit fires synchronously — effects apply immediately in ZoneManager
+  //             (condDamage spawned, Riot moved to Destroyed), but zoneSnapshot not yet refreshed
+  //             so the card stays visible in the DOM for the whole animation window.
+  //   t=500ms   autoplay animation starts — card ghost slides to play area over 600ms
+  //   t=1100ms  animation ends; 500ms pause so the player can read what happened
+  //   t=1600ms  refreshLog() — zoneSnapshot updates, card disappears, new condition appears on system
+  //
+  //   Multiple conditions (e.g. Riot + Insurrection both fire) are animated sequentially;
+  //   each starts 650ms after the previous one, and refreshLog fires after the last one settles.
+  useEffect(() => {
+    if (!pendingActivationId) return;
+    const zm = zmRef.current; const eb = ebRef.current;
+    if (!zm || !eb) return;
+
+    const isCondition = id => CARD_DEFS[zm.getCard(id)?.defId]?.keywords.includes("Condition");
+    const condsBefore = zm.getZoneIds("ActionHand:p0").filter(isCondition);
+
+    // Emit Activate — Riot/Insurrection REACT listeners fire synchronously here,
+    // moving those cards to Destroyed and spawning their effects in ZoneManager.
+    const sysCard = zm.getCard(pendingActivationId);
+    eb.emit({ keywords: ["Activate"], description: `Activating ${CARD_DEFS[sysCard?.defId]?.name ?? "system"}`, systemInstanceId: pendingActivationId });
+
+    // Which conditions fired? (moved out of ActionHand during the emit)
+    const condsAfter = new Set(zm.getZoneIds("ActionHand:p0").filter(isCondition));
+    const firedIds   = condsBefore.filter(id => !condsAfter.has(id));
+
+    // Capture DOM rects NOW — cards are still in DOM because zoneSnapshot hasn't refreshed.
+    const firedRects = firedIds
+      .map(id => cardRefs.current.get(id)?.getBoundingClientRect())
+      .filter(Boolean);
+
+    // Clear pending state so this effect doesn't re-run.
+    setPendingActivationId(null);
+
+    if (firedRects.length === 0) {
+      // Nothing auto-fired — update UI immediately.
+      refreshLog();
+      return;
+    }
+
+    // Animate each fired condition sequentially:
+    //   500ms pre-delay, then 650ms per card (600ms fly + 50ms buffer between cards).
+    firedRects.forEach((rect, i) => {
+      setTimeout(() => triggerAutoplay(rect, playAreaRef.current), 500 + i * 650);
+    });
+
+    // Refresh the UI as soon as the last animation lands.
+    const refreshDelay = 500 + firedRects.length * 650;
+    setTimeout(() => refreshLog(), refreshDelay);
+  }, [pendingActivationId, triggerAutoplay]); // refreshLog omitted: stable useCallback(()=>{}, []) — safe
+
+  // Scroll hand to the far left whenever a system activation begins so that
+  // conditions (loaded first) are immediately visible rather than hidden behind structures.
+  useEffect(() => {
+    if (activationSystemId && handScrollRef.current) {
+      handScrollRef.current.scrollLeft = 0;
+    }
+  }, [activationSystemId]);
 
   useEffect(() => {
     const el = handScrollRef.current;
@@ -242,6 +337,50 @@ export default function StarEmpire() {
     for (const defId of ["actionTech", "actionFleet", "actionSystem", "resilienceCard"])
       zm.addCard(createCardInstance(defId), "ActionHand:p0");
 
+    // Create starting fleet — 1 of each ship type in Reserves
+    const shipDefs = ["corvette", "frigate", "destroyer"];
+    const shipInstances = shipDefs.map(defId => {
+      const ship = createCardInstance(defId);
+      zm.addCard(ship, "Reserves");
+      return ship;
+    });
+    eb.emit({ keywords: ["GameInit"], description: "Starting fleet added to Reserves" });
+    // Seed starting designs: MK I for each hull, canonical template instance in "Designs" zone
+    shipMkLevelsRef.current = { corvette: 1, frigate: 1, destroyer: 1 };
+    setUnlockedDesigns(new Set(shipDefs));
+    for (const defId of shipDefs) zm.addCard(createCardInstance(defId), "Designs");
+    setBuildQueue([...shipDefs]);
+    setBuildProgress(0);
+
+    // Randomly distribute drafted modules/cores into ship slots
+    // Build a shuffled list of all available (ship, slotIndex, type) pairs
+    const modulePairs = [];
+    const corePairs   = [];
+    for (const ship of shipInstances) {
+      const def = CARD_DEFS[ship.defId];
+      for (let n = 0; n < (def.stats?.moduleSlots ?? 0); n++) modulePairs.push({ ship, n });
+      for (let n = 0; n < (def.stats?.coreSlots   ?? 0); n++) corePairs.push({ ship, n });
+    }
+    shuffleInPlace(modulePairs);
+    shuffleInPlace(corePairs);
+
+    const handIds = zm.getZoneIds("Hand:p0");
+    const moduleIds = handIds.filter(id => CARD_DEFS[zm.getCard(id)?.defId]?.keywords.includes("Module"));
+    const coreIds   = handIds.filter(id => CARD_DEFS[zm.getCard(id)?.defId]?.keywords.includes("Core"));
+
+    moduleIds.forEach((id, i) => {
+      if (i >= modulePairs.length) return;
+      const { ship, n } = modulePairs[i];
+      zm.moveCard(id, shipSlotZone(ship.instanceId, n));
+      eb.emit({ keywords: ["CardMoved"], description: `${CARD_DEFS[zm.getCard(id).defId].name} → ${CARD_DEFS[ship.defId].name} module slot ${n}` });
+    });
+    coreIds.forEach((id, i) => {
+      if (i >= corePairs.length) return;
+      const { ship, n } = corePairs[i];
+      zm.moveCard(id, shipCoreSlotZone(ship.instanceId, n));
+      eb.emit({ keywords: ["CardMoved"], description: `${CARD_DEFS[zm.getCard(id).defId].name} → ${CARD_DEFS[ship.defId].name} core slot ${n}` });
+    });
+
     eb.emit({ keywords: ["DraftComplete"], description: "Draft complete — entering play phase" });
     eb.emit({ keywords: ["ActionCardsDealt"], description: "Action cards dealt: Tech, Fleet, System, Resilience" });
 
@@ -286,14 +425,7 @@ export default function StarEmpire() {
     const { offeredZone, drawCount = 3 } = effect;
 
     if (effect.sourceDeck) {
-      if (zm.getZoneIds(effect.sourceDeck).length < drawCount) {
-        const discardIds = [...zm.getZoneIds(`${effect.sourceDeck}:Discard`)];
-        for (const id of discardIds) zm.moveCard(id, effect.sourceDeck);
-        zm.shuffle(effect.sourceDeck);
-        eb.emit({ keywords: ["Draw"], description: `${effect.sourceDeck} reshuffled` });
-      }
-      const toDraw = zm.getZoneIds(effect.sourceDeck).slice(0, drawCount);
-      for (const id of toDraw) zm.moveCard(id, offeredZone);
+      drawAndReshuffle(zm, eb, effect.sourceDeck, drawCount, offeredZone);
 
       if (effect.deduplicateDefs) {
         let redraws = 0; let safety = 20;
@@ -327,6 +459,54 @@ export default function StarEmpire() {
     refreshLog();
   }, [refreshLog]);
 
+  // ── Unlock a ship design ─────────────────────────────────────
+  const unlockShipDesign = useCallback((keptDefId) => {
+    const eb = ebRef.current;
+    if (!eb) return null;
+
+    const baseDefId = keptDefId.replace(/_mk\d+$/, "");
+    const baseDef   = CARD_DEFS[baseDefId];
+    if (!baseDef) return null;
+
+    // Read current MK level directly — shipMkLevelsRef is mutated in place, never stale
+    const currentMk = shipMkLevelsRef.current[baseDefId] ?? 0;
+    const nextMk    = currentMk + 1;
+    const newDefId  = nextMk === 1 ? baseDefId : `${baseDefId}_mk${nextMk}`;
+    const mkLabel   = `MK${MK_ROMAN[nextMk - 1] ?? nextMk}`;
+
+    // Generate the MKII+ def if it doesn't exist yet
+    if (!CARD_DEFS[newDefId]) {
+      const bonus = nextMk - 1;
+      const mods  = baseDef.stats.moduleSlots + bonus;
+      const cores = baseDef.stats.coreSlots   + bonus;
+      CARD_DEFS[newDefId] = {
+        ...baseDef,
+        id: newDefId,
+        name: `${baseDef.name} ${mkLabel}`,
+        topTags: [mkLabel],
+        bottomAbilities: [
+          `${mods} Module Slot${mods  !== 1 ? "s" : ""}`,
+          `${cores} Core Slot${cores !== 1 ? "s" : ""}`,
+        ],
+        stats: {
+          ...baseDef.stats,
+          speed:       (baseDef.stats.speed ?? 0) + bonus,
+          moduleSlots: mods,
+          coreSlots:   cores,
+          buildCost:   (baseDef.stats.buildCost ?? 1) + bonus,
+        },
+      };
+    }
+
+    shipMkLevelsRef.current[baseDefId] = nextMk;
+    setUnlockedDesigns(prev => new Set(prev).add(newDefId));
+    // Add a canonical template instance to the Designs zone so Fleet → Design can find it
+    const zm = zmRef.current;
+    if (zm) zm.addCard(createCardInstance(newDefId), "Designs");
+    eb.emit({ keywords: ["ShipUnlocked"], description: `${CARD_DEFS[newDefId].name} design unlocked — build via Shipyard` });
+    return newDefId;
+  }, []);
+
   // ── Confirm draw-keep selection ───────────────────────────────
   const confirmDrawKeep = useCallback((directId) => {
     const sid = directId ?? drawKeepModal?.selectedId;
@@ -335,10 +515,21 @@ export default function StarEmpire() {
     if (!zm || !eb) return;
     const { effect, offered, actionCardId } = drawKeepModal;
 
-    zm.moveCard(sid, effect.keepDest);
-    const kept = zm.getCard(sid);
-    eb.emit({ keywords: ["CardAcquired", "CardMoved"], description: `Acquired ${CARD_DEFS[kept.defId]?.name}` });
+    const keptDefId = zm.getCard(sid)?.defId;
+    const isShip    = CARD_DEFS[keptDefId]?.keywords.includes("Ship");
 
+    if (isShip) {
+      // Ship cards: unlock a design, return the card to the tech deck, show what was unlocked
+      const unlockedDefId = unlockShipDesign(keptDefId);
+      zm.moveCard(sid, "TechDeck");
+      if (unlockedDefId) setUnlockedCardModal(unlockedDefId);
+    } else {
+      zm.moveCard(sid, effect.keepDest);
+      const kept = zm.getCard(sid);
+      eb.emit({ keywords: ["CardAcquired", "CardMoved"], description: `Acquired ${CARD_DEFS[kept.defId]?.name}` });
+    }
+
+    // Non-kept cards: normal fate (discard / return to condition slots)
     for (const c of offered) {
       if (c.instanceId === sid) continue;
       if (effect.discardFate === "returnToConditionSlots" && effect.discardSystemId) {
@@ -363,7 +554,7 @@ export default function StarEmpire() {
     setDrawKeepModal(null);
     setRoundPhase(ROUND_PHASE.COMBAT);
     refreshLog();
-  }, [drawKeepModal, refreshLog]);
+  }, [drawKeepModal, unlockShipDesign, refreshLog]);
 
   // ── System Action: draw 3 sub-actions, keep 1 ────────────────
   const resolveSystemAction = useCallback((actionCardId) => {
@@ -372,15 +563,7 @@ export default function StarEmpire() {
     const deckZone = "ActionDeck:system:p0";
     const effectiveDraw = 3;
 
-    if (zm.getZoneIds(deckZone).length < effectiveDraw) {
-      const discardIds = [...zm.getZoneIds(`${deckZone}:Discard`)];
-      for (const id of discardIds) zm.moveCard(id, deckZone);
-      zm.shuffle(deckZone);
-      eb.emit({ keywords: ["Draw"], description: "System action deck reshuffled" });
-    }
-
-    const toDraw = zm.getZoneIds(deckZone).slice(0, effectiveDraw);
-    for (const id of toDraw) zm.moveCard(id, "Offered:system");
+    drawAndReshuffle(zm, eb, deckZone, effectiveDraw, "Offered:system");
     eb.emit({ keywords: ["DrawKeep", "Draw"], description: "System Action: draw 3, keep 1" });
 
     setSystemModal({ offered: zm.getZone("Offered:system"), selectedId: null, actionCardId });
@@ -410,6 +593,7 @@ export default function StarEmpire() {
     zm.moveCard(actionCardId, "Destroyed");
     eb.emit({ keywords: ["CardMoved"], description: "System action card consumed" });
     setSystemModal(null);
+    setSelectedSystem(null); // dismiss any open system panel so it can't block mode clicks
 
     const handlers = {
       pendingAction: (effect) => setPendingSubAction({ type: effect.type, subActionCardId: selectedId }),
@@ -424,10 +608,167 @@ export default function StarEmpire() {
     refreshLog();
   }, [systemModal, refreshLog]);
 
+  // ── Fleet Action: open sub-action modal ───────────────────────
+  const resolveFleetAction = useCallback((actionCardId) => {
+    const zm = zmRef.current;
+    if (!zm) return;
+    // Spawn one fresh instance of each fleet sub-action (no persistent deck)
+    const offered = ["subDesign", "subShipyard", "subRally", "subOrders"].map(defId => {
+      const inst = createCardInstance(defId);
+      zm.addCard(inst, "Offered:fleet");
+      return inst;
+    });
+    setFleetSubModal({ offered, selectedId: null, actionCardId });
+    refreshLog();
+  }, [refreshLog]);
+
+  const confirmFleetPick = useCallback((directId) => {
+    const selectedId = directId ?? fleetSubModal?.selectedId;
+    if (!selectedId) return;
+    const zm = zmRef.current; const eb = ebRef.current;
+    if (!zm || !eb) return;
+
+    const offered      = fleetSubModal?.offered ?? [];
+    const actionCardId = fleetSubModal?.actionCardId;
+    const chosen       = zm.getCard(selectedId);
+
+    // Clean up all offered cards and consume the action card
+    for (const c of offered) zm.moveCard(c.instanceId, "Destroyed");
+    zm.moveCard(actionCardId, "Destroyed");
+    eb.emit({ keywords: ["Fleet", "ActionCommit"], description: `Fleet: ${CARD_DEFS[chosen?.defId]?.name}` });
+    setFleetSubModal(null);
+
+    if (chosen?.defId === "subDesign") {
+      // Show all unlocked designs from the Designs zone (one template instance per hull/MK)
+      const ships = (zm.getZone("Designs") ?? []).filter(
+        c => CARD_DEFS[c.defId]?.keywords.includes("Ship")
+      );
+      setShipPickModal({ ships, selectedId: null });
+    } else if (chosen?.defId === "subShipyard") {
+      setBuildQueueMode("edit");
+    }
+    refreshLog();
+  }, [fleetSubModal, refreshLog]);
+
+  const confirmShipPick = useCallback((shipInstanceId) => {
+    setShipPickModal(null);
+    designShipIdRef.current = shipInstanceId;
+    setDesignShipId(shipInstanceId);
+  }, []);
+
+  const completeShipDesign = useCallback(() => {
+    setDesignShipId(null);
+    refreshLog();
+  }, [refreshLog]);
+
+  // ── Build queue handlers ──────────────────────────────────────
+
+  // Apply N build points to the front of the queue, cascading overflow to the next ship.
+  const applyBuildPoints = useCallback((points) => {
+    const zm = zmRef.current; const eb = ebRef.current;
+    if (!zm || !eb) return;
+
+    let queue    = [...buildQueueRef.current];
+    let progress = buildProgressRef.current;
+    let remaining = points;
+
+    while (remaining > 0 && queue.length > 0) {
+      const frontDefId  = queue[0];
+      const buildCost   = CARD_DEFS[frontDefId]?.stats?.buildCost ?? 1;
+      const needed      = buildCost - progress;
+
+      if (remaining >= needed) {
+        // Ship complete — add to Reserves, advance queue
+        remaining -= needed;
+        progress   = 0;
+        queue      = queue.slice(1);
+        zm.addCard(createCardInstance(frontDefId), "Reserves");
+        eb.emit({ keywords: ["ShipBuilt", "CardMoved"], description: `${CARD_DEFS[frontDefId]?.name ?? frontDefId} constructed → Reserves` });
+      } else {
+        progress += remaining;
+        remaining = 0;
+      }
+    }
+
+    // Sync refs immediately so rapid-fire calls stay consistent
+    buildQueueRef.current    = queue;
+    buildProgressRef.current = progress;
+    setBuildQueue(queue);
+    setBuildProgress(progress);
+    refreshLog();
+  }, [refreshLog]);
+
+  const addToQueue    = useCallback((defId) => setBuildQueue(q => [...q, defId]), []);
+  const removeFromQueue = useCallback((index) => {
+    if (index === 0) return; // locked slot — can't remove
+    setBuildQueue(q => q.filter((_, i) => i !== index));
+  }, []);
+  // Reorder: remove item at fromIndex, insert at toIndex.
+  // Index 0 is always locked — neither source nor target may be 0.
+  const reorderQueue = useCallback((fromIndex, toIndex) => {
+    if (fromIndex === 0 || toIndex === 0 || fromIndex === toIndex) return;
+    setBuildQueue(q => {
+      const next = [...q];
+      const [removed] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, removed);
+      return next;
+    });
+  }, []);
+
+  // ── Ship design slot handlers ─────────────────────────────────
+  // source: { type, instanceId, defId, slotN? }
+  // visSlotN: visual position in filled-first order
+  // slotType: "module" | "core"
+  const handleShipSlotDrop = useCallback((source, visSlotN, slotType) => {
+    const zm = zmRef.current; const eb = ebRef.current;
+    if (!zm || !eb) return;
+    const ship    = zmRef.current.getCard(designShipIdRef.current);
+    const shipId  = ship?.instanceId ?? designShipIdRef.current;
+    const def     = CARD_DEFS[ship?.defId];
+    const limit   = slotType === "module" ? (def?.stats?.moduleSlots ?? 0) : (def?.stats?.coreSlots ?? 0);
+    const zoneFn  = slotType === "module" ? shipSlotZone : shipCoreSlotZone;
+
+    // Map visual (filled-first) position back to raw zone index
+    const rawSlots = Array.from({ length: limit }, (_, i) =>
+      (zm.getZone(zoneFn(shipId, i)) ?? [])[0] ?? null
+    );
+    const orderedIndices = [
+      ...rawSlots.map((c, i) => c ? i : -1).filter(i => i >= 0),
+      ...rawSlots.map((c, i) => !c ? i : -1).filter(i => i >= 0),
+    ];
+    const targetRawN = orderedIndices[visSlotN] ?? visSlotN;
+    const targetZone = zoneFn(shipId, targetRawN);
+
+    // Swap existing card back to hand
+    const existing = (zm.getZone(targetZone) ?? [])[0];
+    if (existing && existing.instanceId !== source.instanceId) {
+      zm.moveCard(existing.instanceId, "Hand:p0");
+      eb.emit({ keywords: ["CardMoved"], description: `${CARD_DEFS[existing.defId]?.name} returned to hand` });
+    }
+
+    zm.moveCard(source.instanceId, targetZone);
+    eb.emit({ keywords: ["CardMoved"], description: `${CARD_DEFS[source.defId]?.name} → ${def?.name ?? "ship"} ${slotType} slot ${targetRawN}` });
+    refreshLog();
+  }, [refreshLog]);
+
+  const handleShipHandDrop = useCallback((source) => {
+    const zm = zmRef.current; const eb = ebRef.current;
+    if (!zm || !eb) return;
+    // Accept both slot→hand (uninstall) and hand→hand (no-op drop)
+    if (source.type !== "slot") return;
+    zm.moveCard(source.instanceId, "Hand:p0");
+    eb.emit({ keywords: ["CardMoved"], description: `${CARD_DEFS[source.defId]?.name} uninstalled → hand` });
+    refreshLog();
+  }, [refreshLog]);
+
   // ── Activate: system selected ─────────────────────────────────
   const handleActivateSystem = useCallback((systemInstanceId) => {
     const zm = zmRef.current; const eb = ebRef.current;
     if (!zm || !eb || !pendingSubAction) return;
+
+    // Zoom animation: system card frame expands toward the screen when activated
+    const sysEl = systemCardRefs.current.get(systemInstanceId);
+    if (sysEl) triggerSystemZoom(sysEl.getBoundingClientRect(), KEYWORD_COLORS.Activate);
 
     const sysCard = zm.getCard(systemInstanceId);
     const sysDef  = sysCard ? CARD_DEFS[sysCard.defId] : null;
@@ -437,27 +778,24 @@ export default function StarEmpire() {
     for (const id of [...zm.getZoneIds("ActionHand:p0")])
       zm.moveCard(id, "ActionHandStash:p0");
 
-    // Move structure cards into ActionHand so player sees what will fire
-    for (let i = 0; i < slotCount; i++) {
-      const slotCards = zm.getZone(systemSlotZone(systemInstanceId, i));
-      if (slotCards.length === 0) continue;
-      zm.moveCard(slotCards[0].instanceId, "ActionHand:p0");
-      eb.emit({ keywords: ["Activate", "CardMoved"], description: `${CARD_DEFS[slotCards[0].defId].name} → hand` });
-    }
-
-    // Move conditions into ActionHand BEFORE firing Activate event
-    // (so Riot's spawned condDamage lands in a free ConditionSlot)
-    const condZones = Object.keys(zm.snapshot()).filter(z => parseConditionSlotZone(z, systemInstanceId) !== null);
-    for (const zone of condZones) {
-      const condCards = zm.getZone(zone);
+    // Conditions load first — query slots directly so we don't miss any (snapshot
+    // only includes zones that have been explicitly written to, which can skip gaps).
+    // Scan slots 0‥N; stop only when we've checked all occupied slots.
+    for (let csn = 0; csn < 20; csn++) {
+      const condCards = zm.getZone(conditionSlotZone(systemInstanceId, csn));
       if (condCards.length > 0) {
         zm.moveCard(condCards[0].instanceId, "ActionHand:p0");
         eb.emit({ keywords: ["Condition", "CardMoved"], description: `${CARD_DEFS[condCards[0].defId].name} → hand` });
       }
     }
 
-    // Fire Activate event — Riot's REACT listener runs here, spawning condDamage
-    eb.emit({ keywords: ["Activate"], description: `Activating ${sysDef?.name ?? "system"}`, systemInstanceId });
+    // Structures load after — so conditions are leftmost and visible before anything fires
+    for (let i = 0; i < slotCount; i++) {
+      const slotCards = zm.getZone(systemSlotZone(systemInstanceId, i));
+      if (slotCards.length === 0) continue;
+      zm.moveCard(slotCards[0].instanceId, "ActionHand:p0");
+      eb.emit({ keywords: ["CardMoved"], description: `${CARD_DEFS[slotCards[0].defId].name} → hand` });
+    }
 
     // Return sub-action card to deck discard
     zm.moveCard(pendingSubAction.subActionCardId, "ActionDeck:system:p0:Discard");
@@ -538,8 +876,10 @@ export default function StarEmpire() {
       refreshLog();
     });
 
+    // Defer Activate emit until after re-render so condition card DOM positions are real
+    setPendingActivationId(systemInstanceId);
     refreshLog();
-  }, [pendingSubAction, refreshLog]);
+  }, [pendingSubAction, refreshLog, triggerSystemZoom]);
 
   // ── Fire a single structure card ─────────────────────────────
   const fireStructure = useCallback((cardId) => {
@@ -560,9 +900,7 @@ export default function StarEmpire() {
       if (structEl && condEl) {
         const from = condEl.getBoundingClientRect();
         const to   = structEl.getBoundingClientRect();
-        setDepletionAnim({ from, to, phase: "fly" });
-        setTimeout(() => setDepletionAnim(p => p ? { ...p, phase: "impact" } : null), 350);
-        setTimeout(() => setDepletionAnim(null), 900);
+        triggerDepletion(from, to);
       }
       // Delay slot-return until animation finishes
       setTimeout(() => {
@@ -599,7 +937,6 @@ export default function StarEmpire() {
         if (!anyLeft2) eb2.emit({ keywords: ["SystemActivationEnd"], systemInstanceId: sysId, description: "All structures resolved" });
         refreshLog();
       }, 950);
-      refreshLog();
       return;
     }
 
@@ -610,7 +947,10 @@ export default function StarEmpire() {
       eb.emit({ keywords: spawnEffect.emitKeywords, description: `${CARD_DEFS[card.defId].name} fires → ${CARD_DEFS[spawnEffect.defId].name}` });
     } else {
       const emitEffect = (CARD_EFFECTS[card.defId] || []).find(e => e.trigger === "Activate" && e.verb === "emit");
-      if (emitEffect) eb.emit({ keywords: emitEffect.emitKeywords, description: emitEffect.description ?? `${CARD_DEFS[card.defId].name} activates` });
+      if (emitEffect) {
+        eb.emit({ keywords: emitEffect.emitKeywords, description: emitEffect.description ?? `${CARD_DEFS[card.defId].name} activates` });
+        if (emitEffect.buildPoints) applyBuildPoints(emitEffect.buildPoints);
+      }
     }
 
     // Return structure to slot
@@ -628,7 +968,7 @@ export default function StarEmpire() {
     if (!anyLeft) eb.emit({ keywords: ["SystemActivationEnd"], systemInstanceId: sysId, description: "All structures resolved" });
 
     refreshLog();
-  }, [activationSystemId, refreshLog]);
+  }, [activationSystemId, applyBuildPoints, refreshLog, triggerDepletion]);
 
   // ── Done button — signals end of activation ───────────────────
   const finishActivation = useCallback(() => {
@@ -641,9 +981,14 @@ export default function StarEmpire() {
   // ── Build sub-action ──────────────────────────────────────────
   const handleBuildSystem = useCallback((systemInstanceId) => {
     if (!pendingSubAction) return;
+
+    // Zoom animation on system selection for build
+    const sysEl = systemCardRefs.current.get(systemInstanceId);
+    if (sysEl) triggerSystemZoom(sysEl.getBoundingClientRect(), KEYWORD_COLORS.Build);
+
     setPendingSubAction(prev => ({ ...prev, targetSystemId: systemInstanceId }));
     refreshLog();
-  }, [pendingSubAction, refreshLog]);
+  }, [pendingSubAction, refreshLog, triggerSystemZoom]);
 
   const completeBuild = useCallback(() => {
     const zm = zmRef.current; const eb = ebRef.current;
@@ -659,6 +1004,10 @@ export default function StarEmpire() {
   const handleMaintenanceSystem = useCallback((systemInstanceId) => {
     const zm = zmRef.current; const eb = ebRef.current;
     if (!zm || !eb || !pendingSubAction) return;
+
+    // Zoom animation on system selection for maintenance
+    const sysEl = systemCardRefs.current.get(systemInstanceId);
+    if (sysEl) triggerSystemZoom(sysEl.getBoundingClientRect(), KEYWORD_COLORS.Maintenance);
 
     const condZonesMaint = Object.keys(zm.snapshot()).filter(z => parseConditionSlotZone(z, systemInstanceId) !== null);
     const hasConditions = condZonesMaint.some(z => zm.getZone(z).length > 0);
@@ -690,7 +1039,7 @@ export default function StarEmpire() {
     }, subActionCardId);
 
     refreshLog();
-  }, [pendingSubAction, resolveDrawKeep, refreshLog]);
+  }, [pendingSubAction, resolveDrawKeep, refreshLog, triggerSystemZoom]);
 
   // ── Advance round ─────────────────────────────────────────────
   const advanceRound = useCallback(() => {
@@ -788,15 +1137,10 @@ export default function StarEmpire() {
     const handlers = {
       openDrawKeep:        (effect, cId) => setTimeout(() => resolveDrawKeep(effect, cId), 0),
       openSystemSubAction: (effect, cId) => setTimeout(() => resolveSystemAction(cId), 0),
-      commitFleet: (effect, cId) => {
-        zm.moveCard(cId, "Destroyed");
-        eb.emit({ keywords: ["Fleet", "ActionCommit"], description: "Fleet action committed" });
-        setRoundPhase(ROUND_PHASE.COMBAT);
-        refreshLog();
-      },
+      openFleetSubAction:  (effect, cId) => setTimeout(() => resolveFleetAction(cId), 0),
     };
     resolveCardEffects(card.defId, "Play", { zm, eb, cardId, handlers });
-  }, [playedCard, activationSystemId, fireStructure, refreshLog, resolveDrawKeep, resolveSystemAction]);
+  }, [playedCard, activationSystemId, fireStructure, refreshLog, resolveDrawKeep, resolveSystemAction, resolveFleetAction]);
 
   const handleHandDrop = useCallback((e) => {
     e.preventDefault();
@@ -817,8 +1161,6 @@ export default function StarEmpire() {
 
   // ── Derived state ─────────────────────────────────────────────
   const zoneNames    = useMemo(() => Object.keys(zoneSnapshot).sort(), [zoneSnapshot]);
-  const activeCfg    = DRAFT_SECTIONS.find((s) => s.id === activeSection);
-  const activeDraft  = activeSection ? draftState[activeSection] : null;
 
   const activateMode  = pendingSubAction?.type === "activate";
   const buildMode     = pendingSubAction?.type === "build" && !pendingSubAction?.targetSystemId;
@@ -848,13 +1190,13 @@ export default function StarEmpire() {
   return (
     <CardViewerContext.Provider value={setViewedCard}>
     <div
-      style={{ height: "100vh", background: "#0a0e17", color: "#d4dce8", fontFamily: "'Courier New', monospace", display: "flex", flexDirection: "column", overflow: "hidden" }}
+      style={{ height: "100vh", background: "#0a0e17", color: "#d4dce8", fontFamily: MONO, display: "flex", flexDirection: "column", overflow: "hidden" }}
       onDragEnd={handleDragEnd}
     >
       {/* HEADER */}
       <div style={{ padding: "10px 24px", borderBottom: "1px solid #1e2a3a", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
         <div>
-          <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: "0.15em", textTransform: "uppercase", color: "#4fc3f7" }}>Star Empire</div>
+          <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: "0.15em", textTransform: "uppercase", color: "#4fc3f7" }}>Single Action Empires</div>
           <div style={{ fontSize: 9, color: "#4a5568", marginTop: 1 }}>Engine v0.1</div>
         </div>
         <div style={{ fontSize: 11, color: "#7d8a9a", textTransform: "uppercase", letterSpacing: "0.1em" }}>
@@ -873,88 +1215,17 @@ export default function StarEmpire() {
       </div>
 
       {/* SPLASH */}
-      {phase === GAME_PHASE.SPLASH && (
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 24 }}>
-          <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: "0.2em", textTransform: "uppercase", color: "#4fc3f7" }}>Star Empire</div>
-          <div style={{ fontSize: 12, color: "#7d8a9a", textAlign: "center", maxWidth: 420, lineHeight: 1.6 }}>
-            Slay the Spire meets Race for the Galaxy by way of Twilight Imperium.
-          </div>
-          <button onClick={startGame} style={{ padding: "12px 32px", background: "transparent", border: "1px solid #4fc3f7", color: "#4fc3f7", fontFamily: "'Courier New', monospace", fontSize: 13, fontWeight: 700, letterSpacing: "0.15em", textTransform: "uppercase", cursor: "pointer", borderRadius: 4 }}
-            onMouseEnter={(e) => { e.target.style.background = "#4fc3f7"; e.target.style.color = "#0a0e17"; }}
-            onMouseLeave={(e) => { e.target.style.background = "transparent"; e.target.style.color = "#4fc3f7"; }}
-          >Begin Draft</button>
-        </div>
-      )}
+      {phase === GAME_PHASE.SPLASH && <SplashScreen onStartGame={startGame} />}
 
       {/* DRAFT PHASE */}
       {phase === GAME_PHASE.DRAFT && (
-        <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 220px", overflow: "hidden" }}>
-          <div style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
-            {/* Tabs */}
-            <div style={{ display: "flex", borderBottom: "1px solid #1e2a3a", background: "#0c1019", flexShrink: 0 }}>
-              {DRAFT_SECTIONS.map((section) => {
-                const ds = draftState[section.id];
-                const isActive   = activeSection === section.id;
-                const isComplete = ds && ds.selected.size === ds.keepCount;
-                return (
-                  <div key={section.id} onClick={() => setActiveSection(section.id)} style={{ padding: "10px 20px", cursor: "pointer", borderBottom: isActive ? "2px solid #4fc3f7" : "2px solid transparent", color: isActive ? "#4fc3f7" : isComplete ? "#43a047" : "#4a5568", fontSize: 11, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", display: "flex", alignItems: "center", gap: 6 }}>
-                    <span>{section.icon}</span><span>{section.label}</span>
-                    {isComplete && <span style={{ fontSize: 10 }}>✓</span>}
-                  </div>
-                );
-              })}
-            </div>
-            {/* Cards */}
-            <div style={{ flex: 1, padding: 24, overflowY: "auto" }}>
-              {activeCfg && activeDraft && (
-                <div>
-                  <div style={{ fontSize: 13, color: "#7d8a9a", marginBottom: 4, textTransform: "uppercase", letterSpacing: "0.1em" }}>{activeCfg.label}</div>
-                  <div style={{ fontSize: 11, color: "#4a5568", marginBottom: 20 }}>
-                    {activeCfg.description}
-                    <span style={{ marginLeft: 12, color: activeDraft.selected.size === activeDraft.keepCount ? "#43a047" : "#7d8a9a" }}>
-                      {activeDraft.selected.size} / {activeDraft.keepCount} selected
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", gap: 16, flexWrap: "wrap", justifyContent: "center" }}>
-                    {activeDraft.offered.map((card) => {
-                      const isSel  = activeDraft.selected.has(card.instanceId);
-                      const canSel = isSel || activeDraft.selected.size < activeDraft.keepCount;
-                      return <CardView key={card.instanceId} card={card} selected={isSel} dimmed={!canSel} onClick={canSel ? () => toggleCard(activeSection, card.instanceId) : undefined} />;
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-            {/* Bottom tray */}
-            <div style={{ borderTop: "1px solid #1e2a3a", background: "#0c1019", padding: "12px 24px", display: "flex", alignItems: "center", gap: 16, minHeight: 56, flexShrink: 0 }}>
-              <div style={{ flex: 1, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                {DRAFT_SECTIONS.map((section) => {
-                  const ds = draftState[section.id]; if (!ds) return null;
-                  const picks = ds.offered.filter((c) => ds.selected.has(c.instanceId));
-                  return (
-                    <div key={section.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ fontSize: 9, color: "#4a5568", textTransform: "uppercase", letterSpacing: "0.08em", minWidth: 55 }}>{section.icon} {section.label.split(" ").pop()}:</span>
-                      {picks.map((card) => {
-                        const def = CARD_DEFS[card.defId];
-                        const rc  = (def?.rarity === "Common" ? "#6b7280" : def?.rarity === "Uncommon" ? "#d4dce8" : def?.rarity === "Rare" ? "#4caf50" : def?.rarity === "Legendary" ? "#2196f3" : "#9c27b0");
-                        return (
-                          <div key={card.instanceId} onClick={() => setActiveSection(section.id)} style={{ padding: "4px 10px", borderRadius: 4, border: `1px solid ${rc}66`, background: `${rc}11`, fontSize: 10, fontWeight: 600, color: "#d4dce8", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
-                            {def?.name}<span style={{ fontSize: 8, color: "#4fc3f7" }}>↩</span>
-                          </div>
-                        );
-                      })}
-                      {Array.from({ length: ds.keepCount - picks.length }).map((_, i) => (
-                        <div key={`e-${i}`} style={{ width: 60, height: 24, borderRadius: 4, border: "1px dashed #1e2a3a", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 9, color: "#4a5568" }}>?</div>
-                      ))}
-                    </div>
-                  );
-                })}
-              </div>
-              <button onClick={allComplete ? finalizeDraft : undefined} disabled={!allComplete} style={{ padding: "8px 24px", border: "none", borderRadius: 4, fontFamily: "'Courier New', monospace", fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", cursor: allComplete ? "pointer" : "default", background: allComplete ? "#4fc3f7" : "#1e2a3a", color: allComplete ? "#0a0e17" : "#4a5568", whiteSpace: "nowrap" }}>Confirm Draft</button>
-            </div>
-          </div>
-          <Sidebar zoneSnapshot={zoneSnapshot} zoneNames={zoneNames} inspectedZone={inspectedZone} setInspectedZone={setInspectedZone} eventLog={eventLog} logEndRef={logEndRef} />
-        </div>
+        <DraftPhase
+          draftState={draftState} activeSection={activeSection} allComplete={allComplete}
+          onSetActiveSection={setActiveSection} onToggleCard={toggleCard} onFinalizeDraft={finalizeDraft}
+          zoneSnapshot={zoneSnapshot} zoneNames={zoneNames}
+          inspectedZone={inspectedZone} setInspectedZone={setInspectedZone}
+          eventLog={eventLog} logEndRef={logEndRef}
+        />
       )}
 
       {/* PLAY PHASE */}
@@ -964,6 +1235,7 @@ export default function StarEmpire() {
 
             {/* PLAY AREA */}
             <div
+              ref={playAreaRef}
               onDragOver={handleDragOver}
               onDrop={handlePlayAreaDrop}
               onDragEnter={() => setDropHover(true)}
@@ -988,7 +1260,7 @@ export default function StarEmpire() {
                 <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
                   {(activateMode || buildMode || maintenanceMode) && (
                     <div style={{ position: "absolute", top: 20, left: 0, right: 0, display: "flex", justifyContent: "center", pointerEvents: "none", zIndex: 5 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.2em", textTransform: "uppercase", fontFamily: "'Courier New', monospace", color: activateMode ? "#66bb6a66" : buildMode ? "#ff980066" : "#29b6f666" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.2em", textTransform: "uppercase", fontFamily: MONO, color: activateMode ? "#66bb6a66" : buildMode ? "#ff980066" : "#29b6f666" }}>
                         {activateMode ? "Select a System · Esc to cancel" : buildMode ? "Select a System to Build · Esc to cancel" : "Select a System for Maintenance · Esc to cancel"}
                       </div>
                     </div>
@@ -1007,7 +1279,7 @@ export default function StarEmpire() {
                       : maintenanceMode ? () => handleMaintenanceSystem(systemCard.instanceId)
                       : () => setSelectedSystem(id => id === systemCard.instanceId ? null : systemCard.instanceId);
                     return (
-                      <div key={`${coords.x},${coords.y}`} style={{ position: "absolute", transform: `translate(${coords.x * GRID_STEP}px, ${coords.y * GRID_STEP}px)`, pointerEvents: "all" }}>
+                      <div key={`${coords.x},${coords.y}`} ref={el => { if (el) systemCardRefs.current.set(systemCard.instanceId, el); else systemCardRefs.current.delete(systemCard.instanceId); }} style={{ position: "absolute", transform: `translate(${coords.x * GRID_STEP}px, ${coords.y * GRID_STEP}px)`, pointerEvents: "all" }}>
                         <SystemCard card={systemCard} structureCount={structureCount} featureCount={featureCount} conditionCards={conditionCards} damageCount={damageCount} captureCount={captureCount} isFrontier={isFrontier} activateMode={activateMode && !isFrontier} maintenanceMode={maintenanceMode} buildMode={buildMode} onClick={handleClick} />
                       </div>
                     );
@@ -1016,52 +1288,7 @@ export default function StarEmpire() {
               )}
 
               {/* SYSTEM PANEL */}
-              {selectedSystemData && (
-                <div onClick={() => setSelectedSystem(null)} style={{ position: "absolute", inset: 0, zIndex: 20, background: "rgba(10,14,23,0.7)", display: "flex", alignItems: "flex-end" }}>
-                  <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxHeight: "75%", background: "#0c1019", borderTop: "1px solid #1e2a3a", display: "flex", flexDirection: "column", overflow: "hidden" }}>
-                    <div style={{ padding: "12px 20px", borderBottom: "1px solid #1e2a3a", flexShrink: 0 }}>
-                      <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.15em", color: "#f6c90e" }}>{selectedSystemData.sysDef?.name ?? "System"}</span>
-                    </div>
-                    <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-                      <div style={{ flex: 1, display: "flex", flexDirection: "column", borderRight: "1px solid #1e2a3a", overflow: "hidden" }}>
-                        <div style={{ padding: "8px 20px", borderBottom: "1px solid #1e2a3a", flexShrink: 0 }}>
-                          <span style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.12em", color: "#f6c90e" }}>Structures</span>
-                          <span style={{ fontSize: 9, color: "#4a5568", marginLeft: 8 }}>{selectedSystemData.structureCards.length} installed</span>
-                        </div>
-                        <div style={{ overflowY: "auto", padding: "16px 20px", display: "flex", gap: 16, flexWrap: "wrap", alignContent: "flex-start" }}>
-                          {selectedSystemData.structureCards.length === 0
-                            ? <div style={{ fontSize: 10, color: "#4a5568", fontStyle: "italic" }}>No structures installed.</div>
-                            : selectedSystemData.structureCards.map(card => <CardView key={card.instanceId} card={card} />)
-                          }
-                        </div>
-                      </div>
-                      <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", borderRight: selectedSystemData.conditionCards.length > 0 ? "1px solid #1e2a3a" : "none" }}>
-                        <div style={{ padding: "8px 20px", borderBottom: "1px solid #1e2a3a", flexShrink: 0 }}>
-                          <span style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.12em", color: "#26c6da" }}>Features</span>
-                          <span style={{ fontSize: 9, color: "#4a5568", marginLeft: 8 }}>{selectedSystemData.featureCards.length} installed</span>
-                        </div>
-                        <div style={{ overflowY: "auto", padding: "16px 20px", display: "flex", gap: 16, flexWrap: "wrap", alignContent: "flex-start" }}>
-                          {selectedSystemData.featureCards.length === 0
-                            ? <div style={{ fontSize: 10, color: "#4a5568", fontStyle: "italic" }}>No features.</div>
-                            : selectedSystemData.featureCards.map(card => <CardView key={card.instanceId} card={card} />)
-                          }
-                        </div>
-                      </div>
-                      {selectedSystemData.conditionCards.length > 0 && (
-                        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-                          <div style={{ padding: "8px 20px", borderBottom: "1px solid #1e2a3a", flexShrink: 0 }}>
-                            <span style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.12em", color: "#ef5350" }}>Conditions</span>
-                            <span style={{ fontSize: 9, color: "#4a5568", marginLeft: 8 }}>{selectedSystemData.conditionCards.length} active</span>
-                          </div>
-                          <div style={{ overflowY: "auto", padding: "16px 20px", display: "flex", gap: 16, flexWrap: "wrap", alignContent: "flex-start" }}>
-                            {selectedSystemData.conditionCards.map(card => <CardView key={card.instanceId} card={card} />)}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
+              <SystemDetailsPanel selectedSystemData={selectedSystemData} onClose={() => setSelectedSystem(null)} />
 
               {/* Subtle grid background */}
               <div style={{ position: "absolute", inset: 0, pointerEvents: "none", backgroundImage: "radial-gradient(circle, #1e2a3a 1px, transparent 1px)", backgroundSize: "32px 32px", opacity: 0.3 }} />
@@ -1089,27 +1316,54 @@ export default function StarEmpire() {
               {structureOpen && <CollectionPanel cards={handStructures} title="Structure Collection" accentColor="#f6c90e" emptyText="No structures in hand — acquire them via the Tech deck." onClose={() => setStructureOpen(false)} />}
               {coreOpen      && <CollectionPanel cards={handCores}      title="Core Augments"       accentColor="#4fc3f7" emptyText="No core augments collected yet."                     onClose={() => setCoreOpen(false)} />}
               {collectionOpen && <CollectionPanel cards={handModules}   title="Module Collection"   accentColor="#4fc3f7" emptyText="No modules collected yet — play a Tech action to acquire cards." onClose={() => setCollectionOpen(false)} />}
+
+              {/* FLEET WIDGETS — bottom left */}
+              <DeckWidget
+                count={buildQueue.length}
+                label="QUEUE" singularLabel="SHIP"
+                color="#f6c90e" bottom={196} left={20}
+                onClick={() => { setBuildQueueMode(m => m ? null : "view"); setFleetOpen(false); setReservesOpen(false); }}
+                svgIcon={<svg width="18" height="20" viewBox="0 0 18 20" fill="none"><rect x="3" y="4" width="12" height="3" rx="1" fill="#f6c90e44" stroke="#f6c90e88" strokeWidth="1"/><rect x="3" y="9" width="9" height="3" rx="1" fill="#f6c90e33" stroke="#f6c90e66" strokeWidth="1"/><rect x="3" y="14" width="6" height="3" rx="1" fill="#f6c90e22" stroke="#f6c90e44" strokeWidth="1"/></svg>}
+                progress={buildQueue.length > 0 ? {
+                  current: buildProgress,
+                  total: CARD_DEFS[buildQueue[0]]?.stats?.buildCost ?? 1,
+                } : undefined}
+              />
+              <DeckWidget
+                count={(zoneSnapshot["Reserves"] || []).length}
+                label="RESERVES" singularLabel="SHIP"
+                color="#ef5350" bottom={108} left={20}
+                onClick={() => { setReservesOpen(o => !o); setFleetOpen(false); }}
+                svgIcon={<svg width="18" height="20" viewBox="0 0 18 20" fill="none"><polygon points="9,2 14,8 16,14 9,18 2,14 4,8" fill="#ef535022" stroke="#ef535088" strokeWidth="1.2"/><polygon points="9,5 13,10 9,15 5,10" fill="#ef535044"/><circle cx="9" cy="10" r="2" fill="#ef5350cc"/></svg>}
+              />
+              <DeckWidget
+                count={unlockedDesigns.size}
+                label="DESIGNS" singularLabel="DESIGN"
+                color="#4fc3f7" bottom={20} left={20}
+                onClick={() => { setFleetOpen(o => !o); setReservesOpen(false); }}
+                svgIcon={<svg width="18" height="20" viewBox="0 0 18 20" fill="none"><path d="M9 3 L15 8 L15 14 L9 18 L3 14 L3 8 Z" fill="#4fc3f722" stroke="#4fc3f788" strokeWidth="1.2"/><path d="M6 9 L9 6 L12 9 L12 14 L9 17 L6 14 Z" fill="#4fc3f744"/><rect x="7" y="11" width="4" height="4" rx="0.5" fill="#4fc3f766"/><circle cx="9" cy="9" r="1.5" fill="#4fc3f7cc"/></svg>}
+              />
             </div>
 
             {/* HAND TRAY */}
             <div style={{ borderTop: `1px solid ${activationSystemId ? "#66bb6a44" : roundPhase === ROUND_PHASE.COMBAT ? "#ef535044" : "#1e2a3a"}`, background: activationSystemId ? "#0a1a0e" : "#0c1019", flexShrink: 0, display: "flex", flexDirection: "column", minHeight: 220, transition: "background 0.3s, border-color 0.3s" }}>
               {roundPhase === ROUND_PHASE.COMBAT && !activationSystemId && (
                 <div style={{ padding: "5px 20px", borderBottom: "1px solid #ef535022", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
-                  <span style={{ fontSize: 9, fontFamily: "'Courier New', monospace", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.15em", color: "#ef535088" }}>⚔ Combat Phase</span>
-                  <button onClick={advanceRound} style={{ padding: "4px 14px", border: "1px solid #ef535055", borderRadius: 3, background: "transparent", color: "#ef5350", cursor: "pointer", fontFamily: "'Courier New', monospace", fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em" }}>End Round ✓</button>
+                  <span style={{ fontSize: 9, fontFamily: MONO, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.15em", color: "#ef535088" }}>⚔ Combat Phase</span>
+                  <button onClick={advanceRound} style={{ padding: "4px 14px", border: "1px solid #ef535055", borderRadius: 3, background: "transparent", color: "#ef5350", cursor: "pointer", fontFamily: MONO, fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em" }}>End Round ✓</button>
                 </div>
               )}
               {activationSystemId && (
                 <div style={{ padding: "5px 20px", borderBottom: "1px solid #66bb6a22", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
-                  <span style={{ fontSize: 9, fontFamily: "'Courier New', monospace", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.15em", color: "#66bb6a88" }}>▶ System Activation</span>
-                  <button onClick={finishActivation} style={{ padding: "4px 14px", border: "1px solid #66bb6a55", borderRadius: 3, background: "transparent", color: "#66bb6a", cursor: "pointer", fontFamily: "'Courier New', monospace", fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em" }}>Done ✓</button>
+                  <span style={{ fontSize: 9, fontFamily: MONO, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.15em", color: "#66bb6a88" }}>▶ System Activation</span>
+                  <button onClick={finishActivation} style={{ padding: "4px 14px", border: "1px solid #66bb6a55", borderRadius: 3, background: "transparent", color: "#66bb6a", cursor: "pointer", fontFamily: MONO, fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em" }}>Done ✓</button>
                 </div>
               )}
 
               {/* Scrollable cards */}
               <div style={{ flex: 1, display: "flex", alignItems: "center" }}>
                 {!handScrollPos.atStart && (
-                  <div onClick={() => handScrollRef.current?.scrollBy({ left: -160, behavior: "smooth" })} style={{ width: 32, height: "100%", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#4a5568", fontSize: 18, userSelect: "none", borderRight: "1px solid #1e2a3a" }}>◀</div>
+                  <div onClick={() => handScrollRef.current?.scrollBy({ left: -235, behavior: "smooth" })} style={{ width: 32, height: "100%", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#4a5568", fontSize: 18, userSelect: "none", borderRight: "1px solid #1e2a3a" }}>◀</div>
                 )}
                 <div ref={handScrollRef} onDragOver={handleDragOver} onDrop={handleHandDrop} style={{ flex: 1, display: "flex", alignItems: "center", gap: 20, padding: "16px 24px", overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" }}>
                   {actionHand.length === 0 && !playedCard && (
@@ -1124,16 +1378,16 @@ export default function StarEmpire() {
                         <div key={card.instanceId} ref={el => el ? cardRefs.current.set(card.instanceId, el) : cardRefs.current.delete(card.instanceId)} style={{ position: "relative", flexShrink: 0 }}>
                           <CardView card={card} />
                           <div style={{ position: "absolute", inset: 0, borderRadius: 8, border: "2px solid #ef535066", pointerEvents: "none" }} />
-                          <div style={{ position: "absolute", bottom: 6, left: 0, right: 0, textAlign: "center", fontSize: 8, fontFamily: "'Courier New', monospace", textTransform: "uppercase", letterSpacing: "0.1em", color: "#ef5350aa", pointerEvents: "none" }}>Will Trigger</div>
+                          <div style={{ position: "absolute", bottom: 6, left: 0, right: 0, textAlign: "center", fontSize: 8, fontFamily: MONO, textTransform: "uppercase", letterSpacing: "0.1em", color: "#ef5350aa", pointerEvents: "none" }}>Will Trigger</div>
                         </div>
                       );
                     }
                     if (isStructure) {
                       return (
-                        <div key={card.instanceId} ref={el => el ? cardRefs.current.set(card.instanceId, el) : cardRefs.current.delete(card.instanceId)} draggable onDragStart={(e) => { e.dataTransfer.setData("text/plain", card.instanceId); e.dataTransfer.effectAllowed = "move"; handleDragStart(card.instanceId); }} style={{ position: "relative", flexShrink: 0, cursor: "grab" }}>
+                        <div key={card.instanceId} ref={el => el ? cardRefs.current.set(card.instanceId, el) : cardRefs.current.delete(card.instanceId)} draggable onDragStart={(e) => { e.dataTransfer.setData("text/plain", card.instanceId); e.dataTransfer.effectAllowed = "move"; setDragImageToCursor(e); handleDragStart(card.instanceId); }} style={{ position: "relative", flexShrink: 0, cursor: "grab" }}>
                           <CardView card={card} />
                           <div style={{ position: "absolute", inset: 0, borderRadius: 8, border: "2px solid #f6c90e66", pointerEvents: "none" }} />
-                          <div style={{ position: "absolute", bottom: 6, left: 0, right: 0, textAlign: "center", fontSize: 8, fontFamily: "'Courier New', monospace", textTransform: "uppercase", letterSpacing: "0.1em", color: "#f6c90eaa", pointerEvents: "none" }}>Drag to Fire</div>
+                          <div style={{ position: "absolute", bottom: 6, left: 0, right: 0, textAlign: "center", fontSize: 8, fontFamily: MONO, textTransform: "uppercase", letterSpacing: "0.1em", color: "#f6c90eaa", pointerEvents: "none" }}>Drag to Fire</div>
                         </div>
                       );
                     }
@@ -1146,7 +1400,7 @@ export default function StarEmpire() {
                   )}
                 </div>
                 {!handScrollPos.atEnd && (
-                  <div onClick={() => handScrollRef.current?.scrollBy({ left: 160, behavior: "smooth" })} style={{ width: 32, height: "100%", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#4a5568", fontSize: 18, userSelect: "none", borderLeft: "1px solid #1e2a3a" }}>▶</div>
+                  <div onClick={() => handScrollRef.current?.scrollBy({ left: 235, behavior: "smooth" })} style={{ width: 32, height: "100%", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#4a5568", fontSize: 18, userSelect: "none", borderLeft: "1px solid #1e2a3a" }}>▶</div>
                 )}
               </div>
             </div>
@@ -1159,6 +1413,24 @@ export default function StarEmpire() {
       {/* BUILD PANEL */}
       {buildSystemId && <BuildPanel systemInstanceId={buildSystemId} zoneSnapshot={zoneSnapshot} onSlotDrop={handleBuildSlotDrop} onHandDrop={handleBuildHandDrop} onComplete={completeBuild} />}
 
+      {/* FLEET PANEL */}
+      {fleetOpen    && <FleetPanel zoneSnapshot={zoneSnapshot} unlockedDesigns={unlockedDesigns} mode="designs"  onClose={() => setFleetOpen(false)} />}
+      {reservesOpen && <FleetPanel zoneSnapshot={zoneSnapshot} mode="reserves" onClose={() => setReservesOpen(false)} />}
+
+      {/* BUILD QUEUE PANEL */}
+      {buildQueueMode && (
+        <BuildQueuePanel
+          queue={buildQueue}
+          available={[...unlockedDesigns].filter(id => !buildQueue.includes(id))}
+          buildProgress={buildProgress}
+          readOnly={buildQueueMode === "view"}
+          onAdd={addToQueue}
+          onRemove={removeFromQueue}
+          onReorder={reorderQueue}
+          onClose={() => setBuildQueueMode(null)}
+        />
+      )}
+
       {/* DRAW-KEEP MODAL */}
       {drawKeepModal && (
         <DrawKeepModal
@@ -1170,7 +1442,11 @@ export default function StarEmpire() {
           selectedId={drawKeepModal.selectedId}
           onSelect={(id) => setDrawKeepModal(prev => ({ ...prev, selectedId: id }))}
           onConfirm={confirmDrawKeep}
-          confirmLabel={drawKeepModal.effect.confirmLabel ?? "Confirm"}
+          confirmLabel={(() => {
+            const selDefId = drawKeepModal.selectedId ? zmRef.current?.getCard(drawKeepModal.selectedId)?.defId : null;
+            if (selDefId && CARD_DEFS[selDefId]?.keywords.includes("Ship")) return "Unlock Design";
+            return drawKeepModal.effect.confirmLabel ?? "Confirm";
+          })()}
           autoConfirm={drawKeepModal.effect.autoConfirm ?? false}
           cardRenderer={drawKeepModal.effect.cardRenderer === "action"
             ? (card) => <ActionCardView card={card} isDragging={false} />
@@ -1194,31 +1470,58 @@ export default function StarEmpire() {
         );
       })()}
 
+      {/* FLEET SUB-ACTION MODAL */}
+      {fleetSubModal && (() => {
+        const disabledFleetIds = new Set(
+          fleetSubModal.offered.filter(c => c.defId === "subRally" || c.defId === "subOrders").map(c => c.instanceId)
+        ); // subDesign and subShipyard are active; subRally/subOrders coming soon
+        return (
+          <DrawKeepModal
+            title="Fleet Action" subtitle="Select a sub-action to perform"
+            offered={fleetSubModal.offered} selectedId={fleetSubModal.selectedId}
+            onSelect={(id) => setFleetSubModal(prev => ({ ...prev, selectedId: id }))}
+            onConfirm={confirmFleetPick}
+            autoConfirm disabledIds={disabledFleetIds}
+            cardRenderer={(card) => <ActionCardView card={card} isDragging={false} />}
+          />
+        );
+      })()}
+
+      {/* SHIP PICKER MODAL */}
+      {shipPickModal && (
+        <DrawKeepModal
+          title="Fleet: Design" subtitle="Choose a ship to modify"
+          offered={shipPickModal.ships} selectedId={shipPickModal.selectedId}
+          onSelect={(id) => setShipPickModal(prev => ({ ...prev, selectedId: id }))}
+          onConfirm={(id) => confirmShipPick(id ?? shipPickModal.selectedId)}
+          autoConfirm
+        />
+      )}
+
+      {/* SHIP DESIGN PANEL */}
+      {designShipId && (
+        <ShipBuildPanel
+          shipInstanceId={designShipId}
+          zoneSnapshot={zoneSnapshot}
+          onSlotDrop={handleShipSlotDrop}
+          onHandDrop={handleShipHandDrop}
+          onComplete={completeShipDesign}
+        />
+      )}
+
       {/* CARD DETAIL OVERLAY */}
       {viewedCard && <CardDetailOverlay card={viewedCard} onClose={() => setViewedCard(null)} />}
 
-      {/* DEPLETION CANCEL ANIMATION */}
-      {depletionAnim && (() => {
-        const { from, to, phase } = depletionAnim;
-        const dx = Math.round(from.left - to.left);
-        const dy = Math.round(from.top  - to.top);
-        const keyframes = phase === "fly"
-          ? `@keyframes _depFly{from{transform:translate(${dx}px,${dy}px);opacity:1}to{transform:translate(0,0);opacity:0.9}}`
-          : `@keyframes _depX{0%{transform:scale(0.4);opacity:1}60%{transform:scale(1.15);opacity:1}100%{transform:scale(1);opacity:0}}`;
-        return (
-          <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9999 }}>
-            <style>{keyframes}</style>
-            {phase === "fly" && (
-              <div style={{ position: "absolute", left: to.left, top: to.top, width: to.width, height: to.height, background: "#ef535088", border: "2px solid #ef5350", borderRadius: 8, animation: "_depFly 0.35s ease forwards" }} />
-            )}
-            {phase === "impact" && (
-              <div style={{ position: "absolute", left: to.left, top: to.top, width: to.width, height: to.height, display: "flex", alignItems: "center", justifyContent: "center", animation: "_depX 0.55s ease forwards" }}>
-                <span style={{ fontSize: 72, fontWeight: 900, color: "#ef5350", lineHeight: 1, userSelect: "none" }}>✕</span>
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      {/* DESIGN UNLOCKED OVERLAY */}
+      <DesignUnlockedOverlay defId={unlockedCardModal} onClose={() => setUnlockedCardModal(null)} />
+
+      {/* ANIMATION LAYER — all card/system animations rendered here */}
+      <AnimationLayer
+        depletionAnim={depletionAnim}
+        conditionTriggerAnim={conditionTriggerAnim}
+        systemZoomAnim={systemZoomAnim}
+        autoplayAnim={autoplayAnim}
+      />
     </div>
     </CardViewerContext.Provider>
   );

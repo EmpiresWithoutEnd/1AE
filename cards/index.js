@@ -4,8 +4,10 @@
 // Single source of truth for all card definitions.
 // Import CARD_DEFS anywhere you need to look up a card by defId.
 
+import { SLOT_TYPES } from "../engine/constants.js";
 import { modules }    from "./modules.js";
 import { cores }      from "./cores.js";
+import { ships }      from "./ships.js";
 import { systems }    from "./systems.js";
 import { structures } from "./structures.js";
 import { conditions } from "./conditions.js";
@@ -16,6 +18,7 @@ export { CARD_EFFECTS } from "./effects.js";
 export const CARD_DEFS = {
   ...modules,
   ...cores,
+  ...ships,
   ...systems,
   ...structures,
   ...conditions,
@@ -33,6 +36,17 @@ export function createCardInstance(defId) {
   return { instanceId: uid(), defId, zone: null };
 }
 
+/**
+ * Returns "module", "core", or null based on a card def's keywords.
+ * Used for drag-and-drop slot type enforcement.
+ */
+export const cardSlotType = (defId) => {
+  const kw = CARD_DEFS[defId]?.keywords ?? [];
+  if (kw.includes("Module")) return SLOT_TYPES.MODULE;
+  if (kw.includes("Core"))   return SLOT_TYPES.CORE;
+  return null;
+};
+
 // ============================================================
 // DRAFT CONFIG
 // ============================================================
@@ -43,7 +57,7 @@ export const DRAFT_SECTIONS = [
   {
     id: "weapons", label: "Starting Weapons", icon: "⚔",
     deckId: "InitialWeaponDeck",
-    cardDefs: ["laser", "railgun", "autocannon", "missile"],
+    cardDefs: ["laserTurret", "railgun", "autocannon", "missileLauncher"],
     drawMod: 0, keepMod: 0, doubleKeep: true,
     description: "Choose 1 weapon — you'll receive 2 copies.",
   },

@@ -31,7 +31,7 @@ export const CARD_EFFECTS = {
   researchLab:  [{ trigger: "Activate", verb: "spawnToZone", defId: "actionTech",   emitKeywords: ["Activate", "Economic"] }],
   militaryBase: [{ trigger: "Activate", verb: "spawnToZone", defId: "actionFleet",  emitKeywords: ["Activate", "Military"] }],
   fab:          [{ trigger: "Activate", verb: "spawnToZone", defId: "actionSystem", emitKeywords: ["Activate", "Industrial"] }],
-  spacedock:    [{ trigger: "Activate", verb: "emit",        emitKeywords: ["Activate", "Industrial", "Build"], description: "Spacedock activates" }],
+  spacedock:    [{ trigger: "Activate", verb: "emit",        emitKeywords: ["Activate", "Industrial", "Build"], description: "Spacedock activates — +1 Build", buildPoints: 1 }],
 
   // --- Action Cards: fire on Play ---
   actionTech: [{
@@ -43,7 +43,7 @@ export const CARD_EFFECTS = {
     title: "Tech Action", subtitle: "Select a card to add to your collection",
     confirmLabel: "Acquire Card", autoConfirm: false,
   }],
-  actionFleet: [{ trigger: "Play", verb: "commitFleet" }],
+  actionFleet: [{ trigger: "Play", verb: "openFleetSubAction" }],
   actionSystem: [{ trigger: "Play", verb: "openSystemSubAction" }],
   resilienceCard: [{
     trigger: "Play", verb: "openDrawKeep",
