@@ -8,7 +8,7 @@ export function CardView({ card, onClick, selected, dimmed, cardColor }) {
   const def = CARD_DEFS[card.defId];
   if (!def) return null;
   const setViewedCard = useContext(CardViewerContext);
-  const rarityColor = RARITY_COLORS[def.rarity] || RARITY_COLORS.Common;
+  const rarityColor = RARITY_COLORS[(def.rarity || "").toUpperCase()] || RARITY_COLORS.COMMON;
   const borderColor = cardColor || rarityColor;
   const accentBlue = BLUE;
   const topTags = def.topTags || [];
@@ -33,7 +33,7 @@ export function CardView({ card, onClick, selected, dimmed, cardColor }) {
       onClick={handleClick}
       onContextMenu={handleContextMenu}
       style={{
-        width: CARD_DIMENSIONS.WIDTH, height: CARD_DIMENSIONS.HEIGHT,
+        width: CARD_DIMENSIONS.W, height: CARD_DIMENSIONS.H,
         background: BG_CARD, border: selected ? `2px solid ${accentBlue}` : `2px solid ${borderColor}`,
         borderRadius: 8, padding: 10, cursor: onClick ? "pointer" : "default",
         display: "flex", flexDirection: "column", gap: 5,

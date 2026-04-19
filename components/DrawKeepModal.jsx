@@ -1,6 +1,7 @@
 import { CardViewerContext } from "./CardViewerContext.js";
 import { CardView } from "./CardView.jsx";
 import { MONO } from "../engine/constants.js";
+import { MODAL_OVERLAY } from "../engine/styles.js";
 
 // ============================================================
 // DRAW-KEEP MODAL
@@ -18,12 +19,7 @@ export function DrawKeepModal({
 }) {
   return (
     <CardViewerContext.Provider value={null}>
-      <div style={{
-        position: "fixed", inset: 0, zIndex: 100,
-        background: "rgba(10,14,23,0.92)",
-        display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-        gap: 28,
-      }}>
+      <div style={{ ...MODAL_OVERLAY, background: "rgba(10,14,23,0.92)", flexDirection: "column", gap: 28 }}>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 11, color: "#4fc3f7", textTransform: "uppercase", letterSpacing: "0.2em", fontWeight: 700 }}>{title}</div>
           {drawCount != null && keepCount != null && (

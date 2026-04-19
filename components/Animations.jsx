@@ -1,5 +1,7 @@
 import { useState, useCallback } from "react";
-import { RED, KEYWORD_COLORS } from "../engine/constants.js";
+import { RED, KEYWORD_COLORS, Z_LAYERS } from "../engine/constants.js";
+
+const GLOBAL_KEYFRAMES = `@keyframes dashFlow { to { stroke-dashoffset: -14; } }`;
 
 // ── CardFlyAnim ───────────────────────────────────────────────
 // variant="deplete" (default): red ghost flies from→to, then ✕ impact at destination.
@@ -57,7 +59,7 @@ export function AutoplayAnim({ anim }) {
     `100%{transform:translate(0,0);opacity:0}` +
   `}`;
   return (
-    <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9997 }}>
+    <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9997 /* no Z_LAYERS entry — between ANIMATIONS and OVERLAY */ }}>
       <style>{kf}</style>
       <div style={{
         position: "absolute",
@@ -80,7 +82,7 @@ export function SystemZoomAnim({ anim }) {
   const { rect, color } = anim;
   const kf = `@keyframes _szoom{from{transform:scale(1);opacity:1}to{transform:scale(4.5);opacity:0}}`;
   return (
-    <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9996 }}>
+    <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: Z_LAYERS.ANIMATIONS }}>
       <style>{kf}</style>
       <div style={{
         position: "absolute",
@@ -100,13 +102,14 @@ export function SystemZoomAnim({ anim }) {
 export function AnimationLayer({ depletionAnim, conditionTriggerAnim, systemZoomAnim, autoplayAnim }) {
   return (
     <>
+      <style>{GLOBAL_KEYFRAMES}</style>
       <SystemZoomAnim anim={systemZoomAnim} />
       {/* Autoplay: condition card slides from hand to play area (e.g. Riot auto-firing) */}
       <AutoplayAnim anim={autoplayAnim} />
       {/* Condition auto-trigger: card ghost flies from hand to system and fades — no ✕ */}
-      <CardFlyAnim anim={conditionTriggerAnim} zIndex={9998} kfPrefix="_ct" variant="condition" />
+      <CardFlyAnim anim={conditionTriggerAnim} zIndex={9998 /* no Z_LAYERS entry */} kfPrefix="_ct" variant="condition" />
       {/* Depletion / cancel: card ghost flies to target then shows ✕ */}
-      <CardFlyAnim anim={depletionAnim} zIndex={9999} kfPrefix="_dep" />
+      <CardFlyAnim anim={depletionAnim} zIndex={Z_LAYERS.OVERLAY} kfPrefix="_dep" />
     </>
   );
 }

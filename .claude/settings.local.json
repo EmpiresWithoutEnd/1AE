@@ -11,7 +11,11 @@
       "Bash(xargs wc:*)",
       "Bash(rm cards/actions.js cards/conditions.js cards/effects.js cards/structures.js cards/systems.js engine/cardEffectResolver.js)",
       "Bash(rm components/ActionCardView.jsx components/BuildPanel.jsx components/BuildQueuePanel.jsx components/CollectionPanel.jsx components/ConditionIcon.jsx components/DesignUnlockedOverlay.jsx components/DraftPhase.jsx components/FleetPanel.jsx components/ShipBuildPanel.jsx components/SystemCard.jsx components/SystemDetailsPanel.jsx components/Sidebar.jsx components/DeckWidget.jsx)",
-      "Bash(mkdir -p hooks)"
+      "Bash(mkdir -p hooks)",
+      "Bash(npm run *)",
+      "Bash(find . -type f \\\\\\( -name \"*.js\" -o -name \"*.jsx\" \\\\\\) ! -path \"./node_modules/*\" ! -path \"./dist/*\" -exec wc -l {} \\\\;)",
+      "Bash(xargs ls *)",
+      "Bash(xargs grep *)"
     ]
   }
 }

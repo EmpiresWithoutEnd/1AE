@@ -3,7 +3,7 @@ import { MONO } from "../engine/constants.js";
 export function SplashScreen({ onStartGame }) {
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 24 }}>
-      <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: "0.2em", textTransform: "uppercase", color: "#4fc3f7" }}>Single Action Empires</div>
+      <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: "0.2em", textTransform: "uppercase", color: "#4fc3f7" }}>Core Fleet</div>
       <div style={{ fontSize: 12, color: "#7d8a9a", textAlign: "center", maxWidth: 420, lineHeight: 1.6 }}>
         Slay the Spire meets Race for the Galaxy by way of Twilight Imperium.
       </div>

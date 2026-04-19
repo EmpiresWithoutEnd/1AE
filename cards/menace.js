@@ -5,6 +5,14 @@
 // 4 Cruisers, 2 Dreadnoughts + Menace Planet cards.
 // Each Menace has its own targeting rules.
 // Menace Deck is fully visible to all players.
-// TODO: build out in dedicated session
 
-export const MENACE_DEFS = {};
+export const MENACE_DEFS = {
+  menace_corvette: {
+    id:         "menace_corvette",
+    name:       "Menace Corvette",
+    hp:         2,
+    damage:     3,
+    damageType: "kinetic",
+    kind:       "menace",
+  },
+};

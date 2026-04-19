@@ -60,10 +60,7 @@ export function createZoneManager() {
   const snapshot = () => {
     const s = {};
     for (const [n, ids] of zones.entries()) {
-      s[n] = ids.map(id => {
-        const c = cardIndex.get(id);
-        return { instanceId: c.instanceId, defId: c.defId, zone: c.zone };
-      });
+      s[n] = ids.map(id => ({ ...cardIndex.get(id) }));
     }
     return s;
   };
